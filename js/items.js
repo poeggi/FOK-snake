@@ -53,7 +53,7 @@ function _itemReg(){ return cfg.itemReg || (cfg.itemReg = {}); }
 function _itemMintQ(){ return cfg.mintQ || (cfg.mintQ = []); }
 function _itemClaimQ(){ return cfg.claimQ || (cfg.claimQ = []); }
 // The uid of the instance I own of a catalog item, or '' if it has none yet
-// (bought offline, or minted before the registry existed and not yet seeded).
+// (bought offline and not yet registered).
 function itemUid(id){
     const r = _itemReg()[id];
     return (r && ITEM_UID_RE.test(r.uid || '')) ? r.uid : '';
@@ -210,7 +210,7 @@ async function itemFlush(){
         const mq = _itemMintQ();
         while(mq.length){
             const m = mq[0];
-            if(itemUid(m.id)){ mq.shift(); saveCfg(); continue; }   // the seed registered it: a second mint is a second instance
+            if(itemUid(m.id)){ mq.shift(); saveCfg(); continue; }   // the list already names it (a mint whose answer was lost): a second mint is a second instance
             const r = await _netPostRes(ITEM_API, { action:'mint', id:getPlayerId(),
                                                     item_id:m.id, origin:m.origin }, NET_BG_IDLE);
             if(_itemSoft(r.status)){ _itemFail(); return; }   // incl. 429 over the hourly cap
@@ -303,23 +303,9 @@ async function itemFlush(){
 //     item lost in a duel stays lost.
 // Pending mints count as legitimate (they are ours, just not registered yet), so
 // an offline purchase is never wiped by a sync that happens to land first.
-// Gated on itemsSeeded: before the one-time grandfather has run, a legacy
-// player's whole wardrobe is legitimately absent from the server.
 async function itemSync(){
     if(!_itemOnline()) return;
     const id = getPlayerId();
-    if(!cfg.itemsSeeded){
-        // ONE-TIME amnesty: register what this player already owned before the
-        // registry existed. The server guards the whole thing with a
-        // players.items_seeded flag, so a retry after a timeout cannot double-mint.
-        const owned = _itemCatalog().filter(o => (cfg.shopItems || {})[o.id]).map(o => o.id);
-        const r = await _netPostRes(ITEM_API, { action:'seed', id, items:owned }, NET_BG_IDLE);
-        if(!r.json || !Array.isArray(r.json.items)) return;   // stay unseeded and try again later
-        cfg.itemsSeeded = 1;
-        const reg = _itemReg();
-        for(const it of r.json.items) if(ITEM_UID_RE.test(it.uid || '')) reg[it.item_id] = { uid:it.uid, seq:0 };
-        saveCfg();
-    }
     const r = await _netPostRes(ITEM_API, { action:'list', id }, NET_BG_IDLE);
     if(!r.json || !Array.isArray(r.json.items)) return;
     const si = cfg.shopItems || (cfg.shopItems = {});

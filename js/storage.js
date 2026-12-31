@@ -84,7 +84,7 @@ function defaultCfg() {
     return { music:true, diff:1, musicStyle:0, snakeColor:0, shopItems:{}, wornItems:{},
              handed:0, volume:1, sfxVol:0.5, turbo:true, touchSelect:false, touchSens:1, keepAwake:true, offline:false, fps30:false, showFps:true, noRemoteCosmetics:false, disableGlow:false, deferDraw:true, singleThreaded:false, gfxMode:1, smoothMotion:0, reduceMotion:_prefersReducedMotion(),
              autoCloud:false, boxPity:0, shopOpens:0, debug:0, x10:false, turnMode:0, privateDuels:false,
-             itemReg:{}, mintQ:[], claimQ:[], itemsSeeded:0 };
+             itemReg:{}, mintQ:[], claimQ:[] };
 }
 // Clamp/coerce every field so a corrupt, partial, or foreign save can never put
 // the game in a bad state (e.g. an out-of-range diff or colour index).
@@ -127,7 +127,6 @@ function _sanitizeCfg() {
     if(!cfg.itemReg || typeof cfg.itemReg!=='object' || Array.isArray(cfg.itemReg)) cfg.itemReg = {};
     if(!Array.isArray(cfg.mintQ))  cfg.mintQ  = [];
     if(!Array.isArray(cfg.claimQ)) cfg.claimQ = [];
-    cfg.itemsSeeded = cfg.itemsSeeded ? 1 : 0;   // one-time legacy grandfather, done
 }
 // Error-tolerant load: parse failures fall back to defaults; keys absent from an
 // older or partial save (including a restored old backup) keep their defaults;
@@ -199,7 +198,7 @@ function resetStats() {
 // friends. Distinct from RESET STATS (scores/coins) and RESET ID (identity).
 function resetSettings() {
     const d = defaultCfg(), keep = { shopItems:1, wornItems:1, boxPity:1, shopOpens:1, debug:1, x10:1,
-                                     itemReg:1, mintQ:1, claimQ:1, itemsSeeded:1 };
+                                     itemReg:1, mintQ:1, claimQ:1 };
     for(const k in d) if(!keep[k]) cfg[k] = d[k];
     saveCfg();
     // Re-apply the reset preferences to the LIVE app: writing cfg alone leaves the audio engine

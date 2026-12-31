@@ -150,9 +150,8 @@ hello mint again.
 ## Item registry (js/items.js, /api/items.php)
 Ownership lives on the server, never in a local flag (a backup restore would
 hand a duel loser their stolen gear back).
-- The 4 POST actions `list|mint|seed|claim`; offline backlogs in cfg
-  (`mintQ`, `claimQ`), `itemReg` = {itemId: {uid, seq}}, one-time
-  `itemsSeeded`.
+- The 3 POST actions `list|mint|claim`; offline backlogs in cfg (`mintQ`,
+  `claimQ`), `itemReg` = {itemId: {uid, seq}}.
 - js/hmac.js is SYNCHRONOUS SHA-256/HMAC (the sim WORKER emits the packet the
   tag rides in, so WebCrypto is unusable).
 - Handover (`_ws*` in duel-core.js): on every frozen hash tick each client
@@ -165,9 +164,8 @@ hand a duel loser their stolen gear back).
   (128 drain ticks) for the peer's tag, then ships unproven. A peer tag is
   kept only for a tick whose `_ws` provably agreed: an unverifiable tag
   FREEZES the instance server-side, so no tag beats a wrong one.
-- 404 is soft. `itemSync` never marks `itemsSeeded` on a failed seed, so the
-  reconcile (which deletes what the server never minted) never runs
-  unseeded. `held` re-sends past grace; `stale seq` / `lost race` re-list
+- 404 and 401 are soft. `itemSync` reads the list and removes what the server
+  never minted; a queued mint counts as ours. `held` re-sends past grace; `stale seq` / `lost race` re-list
   and retry once; a claim older than 10 min is dropped. An item with no uid
   is worn and stealable, just unattestable.
 - Stakes ride the wire: host-authored `sk` on every go, absent = OFF, echoed

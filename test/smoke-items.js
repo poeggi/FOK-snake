@@ -52,9 +52,8 @@ const HOOKS = `
   globalThis.__me = getPlayerId();
   globalThis.__peer = 'deadbeef';
 
-  globalThis.__reset = (seeded)=>{
+  globalThis.__reset = ()=>{
       cfg.shopItems = {}; cfg.wornItems = {}; cfg.itemReg = {}; cfg.mintQ = []; cfg.claimQ = [];
-      cfg.itemsSeeded = seeded ? 1 : 0;
       _itemSynced = true; _itemRetryAt = 0; _itemRetryMs = ITEM_RETRY_MIN; _itemBusy = false;
       __posts.length = 0; __reply = null; __claims.length = 0;
   };
@@ -111,7 +110,7 @@ try {
 
     // ---- offline first: the game never waits on the registry ----------------
     await check('an offline purchase grants at once and queues its registration', () => {
-        S.__reset(1);
+        S.__reset();
         S.__cfg().offline = true;                       // no network at all
         S.itemGrant('crown', 'shop');
         S.itemGrant('shades', 'box');
@@ -142,7 +141,7 @@ try {
         // endpoint), 503 (load shed). Each one used to drop the mint, which loses
         // the item's instance for good.
         for (const st of [429, 404, 405, 503, 0]) {
-            S.__reset(1);
+            S.__reset();
             S.itemGrant('crown', 'shop');
             S.__reply = () => (st === 0 ? { status: 0, json: null, body: null, err: '' } : S.__bad(st, 'nope'));
             await S.__flush();
@@ -152,7 +151,7 @@ try {
     });
 
     await check('a body the server has JUDGED is dropped, not re-posted forever', async () => {
-        S.__reset(1);
+        S.__reset();
         S.itemGrant('crown', 'shop');
         S.__reply = () => S.__bad(400, 'invalid item_id');
         await S.__flush();
@@ -160,40 +159,19 @@ try {
     });
 
     // ---- reconciliation: a restored backup cannot resurrect an instance -----
-    await check('the one-time seed runs once, then the list is the truth', async () => {
-        S.__reset(0);                                   // a legacy wardrobe, never seeded
-        const c = S.__cfg();
-        c.shopItems = { crown: true, shades: true, donate: true };
-        c.wornItems = { crown: true };
-        S.__unsync();
-        S.__reply = (b) => (b.action === 'seed'
-            ? S.__ok({ items: [{ uid: UID, item_id: 'crown' }, { uid: UID2, item_id: 'shades' }] })
-            : S.__ok({ items: [{ uid: UID, item_id: 'crown', seq: 0 }, { uid: UID2, item_id: 'shades', seq: 0 }] }));
-        await S.__flush();
-        const posts = S.__take();
-        eq(posts[0].action, 'seed', 'the seed goes first');
-        if (posts[0].items.indexOf('donate') >= 0) throw new Error('a repeatable consumable is not an instance');
-        eq(c.itemsSeeded, 1, 'the amnesty is marked done');
-        eq(S.itemUid('crown'), UID, 'the seeded uid is recorded');
-        // Second pass: the seed must never run again, whatever the local state says.
-        S.__unsync();
-        await S.__flush();
-        eq(S.__take().filter(p => p.action === 'seed').length, 0, 'the seed is one-time');
-    });
-
-    await check('an item queued for its mint while the seed registers it is not minted twice', async () => {
-        S.__reset(0);
-        S.itemGrant('crown', 'shop');                                // bought before the first sync: owned AND queued
+    await check('a queued mint the server already holds is not minted twice', async () => {
+        S.__reset();
+        S.itemGrant('crown', 'shop');                                // its mint landed once, the answer was lost
         S.__unsync();
         S.__reply = (b) => (b.action === 'mint' ? S.__ok({ uid: UID2, seq: 0 }) : S.__ok({ items: [{ uid: UID, item_id: 'crown', seq: 0 }] }));
         await S.__flush();
-        eq(S.__take().map(p => p.action).join(' '), 'seed list', 'the seed registered it, so the queued mint is void');
+        eq(S.__take().map(p => p.action).join(' '), 'list', 'the list names it, so the queued mint is void');
         eq(S.itemUid('crown'), UID, 'one instance');
         eq(S.__cfg().mintQ.length, 0, 'and the queue is done');
     });
 
     await check('a mint refused before the id is bound stays queued', async () => {
-        S.__reset(1);
+        S.__reset();
         S.itemGrant('crown', 'shop');
         S.__reply = () => S.__bad(401, 'bad token');
         await S.__flush(); S.__take();
@@ -201,7 +179,7 @@ try {
     });
 
     await check('an instance the server never minted is removed locally', async () => {
-        S.__reset(1);
+        S.__reset();
         const c = S.__cfg();
         c.shopItems = { crown: true, shades: true, donate: true };   // shades: a restored backup
         c.wornItems = { crown: true, shades: true };
@@ -222,7 +200,7 @@ try {
 
     // ---- claims: the handover, as the server settles it ---------------------
     await check('a gain parked as `held` is re-sent, not dropped', async () => {
-        S.__reset(1);
+        S.__reset();
         const c = S.__cfg();
         c.shopItems = { crown: true }; c.itemReg = { crown: { uid: UID, seq: 3 } };
         S.itemClaim({ mid: MID, uid: UID, item: 'crown', from: S.__peer, to: S.__me,
@@ -246,7 +224,7 @@ try {
     });
 
     await check('a gain nobody ever corroborates is given up on', async () => {
-        S.__reset(1);
+        S.__reset();
         const c = S.__cfg();
         S.itemClaim({ mid: MID, uid: UID, item: 'crown', from: S.__peer, to: S.__me,
                       tick: 128, seq: 0, digest: 'dg', myTag: 'a'.repeat(16), peerTag: '' });
@@ -256,7 +234,7 @@ try {
     });
 
     await check('`stale seq` re-reads the list and retries with the server value', async () => {
-        S.__reset(1);
+        S.__reset();
         const c = S.__cfg();
         c.shopItems = { crown: true }; c.itemReg = { crown: { uid: UID, seq: 1 } };
         S.itemClaim({ mid: MID, uid: UID, item: 'crown', from: S.__me, to: S.__peer,
@@ -275,7 +253,7 @@ try {
     });
 
     await check('a claim older than the match window is dropped unsent', async () => {
-        S.__reset(1);
+        S.__reset();
         const c = S.__cfg();
         S.itemClaim({ mid: MID, uid: UID, item: 'crown', from: S.__me, to: S.__peer,
                       tick: 128, seq: 0, digest: 'dg', myTag: 'a'.repeat(16), peerTag: '' });
@@ -286,7 +264,7 @@ try {
     });
 
     await check('a malformed claim never reaches the wire', () => {
-        S.__reset(1);
+        S.__reset();
         const base = { mid: MID, uid: UID, item: 'crown', from: S.__me, to: S.__peer,
                        tick: 128, seq: 0, digest: 'dg', myTag: 'a'.repeat(16), peerTag: '' };
         const bad = [{ mid: '' }, { mid: 'short' }, { uid: 'nope' }, { digest: '' },
@@ -297,7 +275,7 @@ try {
 
     // ---- the duel handover: one claim per transfer, direction rules ---------
     await check('losing an item reports immediately, with a verifiable tag', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({ [UID]: 3 });
         const before = S.__snap({ crown: UID }, {});          // index 0 (us) wears it
         const after  = S.__snap({}, { crown: UID });          // index 1 (the peer) does
@@ -321,7 +299,7 @@ try {
     });
 
     await check('taking an item waits for the peer tag, then ships confirmed', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({ [UID]: 5 });
         const before = S.__snap({}, { crown: UID });
         const after  = S.__snap({ crown: UID }, {});
@@ -340,7 +318,7 @@ try {
     });
 
     await check('an uncorroborated gain still ships once the wait runs out', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({});
         S.__attest(64, S.__snap({}, { crown: UID }));
         S.__attest(128, S.__snap({ crown: UID }, {}));
@@ -352,7 +330,7 @@ try {
     });
 
     await check('a garbled peer tag is refused rather than forwarded', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({});
         S.__attest(64, S.__snap({}, { crown: UID }));
         S.__attest(128, S.__snap({ crown: UID }, {}));
@@ -368,7 +346,7 @@ try {
     });
 
     await check('an unregistered item is stealable but unattestable', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({});
         S.__attest(64, S.__snap({ crown: '' }, {}));
         S.__attest(128, S.__snap({}, { crown: '' }));
@@ -377,7 +355,7 @@ try {
     });
 
     await check('a loose item still counts as its owner', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({});
         const worn  = S.__snap({ crown: UID }, {});
         const loose = S.__snap({}, {}, { id: 'crown', uid: UID, own: 0, x: 3, y: 4, at: 90 });
@@ -389,7 +367,7 @@ try {
     });
 
     await check('a fresh match never signs with the previous key', () => {
-        S.__reset(1);
+        S.__reset();
         S.__duel({ [UID]: 1 });
         S.__attest(64, S.__snap({ crown: UID }, {}));
         S.__duel({ [UID]: 1 });                       // start.php issued a new mid + secret
@@ -401,7 +379,7 @@ try {
     // a held poll if the drain asks for the tier that does it. A gate nothing opts into is
     // the leading-'v' bug all over again -- live traffic ungated while every test passes.
     await check('every items.php post goes out on the idle tier', async () => {
-        S.__reset(1);
+        S.__reset();
         S.__unsync();                                  // so the drain sends its list as well as the mint
         S.__cfg().mintQ = [{ id: 'crown', origin: 'shop' }];
         S.__reply = (b) => (b.action === 'list' ? S.__ok({ items: [] }) : S.__ok({ uid: UID, seq: 0 }));

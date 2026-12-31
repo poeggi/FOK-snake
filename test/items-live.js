@@ -2,8 +2,8 @@
 //
 // The offline suites prove the CLIENT half (js/items.js, duel-core's attestation)
 // against a stubbed transport. This one proves the other half: that the deployed
-// server speaks the contract the client was built against -- the four actions, the
-// one-time seed, the direction rule, and above all the attestation tag, which is
+// server speaks the contract the client was built against -- the three actions,
+// the direction rule, and above all the attestation tag, which is
 // the single place where a client/server disagreement would be silent (a wrong MAC
 // reads as tampering, not as a bug).
 //
@@ -93,16 +93,6 @@ async function main() {
     r = await post(ITEMS, { id: A, action: 'list' });
     ok('list answers ok with an array', r.status === 200 && r.json && r.json.ok === true
         && Array.isArray(r.json.items), r.text);
-
-    // ---- seed: one-time, idempotent, never double-mints --------------------
-    r = await post(ITEMS, { id: A, action: 'seed', items: ['t_seed_probe'] });
-    const seed1 = r.json && Array.isArray(r.json.items) ? r.json.items.length : -1;
-    ok('seed answers ok with the wardrobe', r.status === 200 && seed1 >= 0, r.text);
-
-    r = await post(ITEMS, { id: A, action: 'seed', items: ['t_seed_probe', 't_seed_probe2'] });
-    const seed2 = r.json && Array.isArray(r.json.items) ? r.json.items.length : -2;
-    ok('seed is one-time: a second seed mints nothing', seed1 === seed2,
-        'first ' + seed1 + ' then ' + seed2);
 
     // ---- mint -------------------------------------------------------------
     async function mint(who, itemId) {
