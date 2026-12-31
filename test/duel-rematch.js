@@ -36,8 +36,8 @@ const LB_MARGIN = 80;
 // A rematch after a RAW-CLOCK PAUSE: the joiner's monotonic clock stood still for 300 ms while
 // the PLAY AGAIN dialog was up (iOS parks the page), so the raw offset the previous boundary
 // remembered is 300 ms stale. A rematch is a NEW match: its burst applies unmodified and the
-// pair restarts aligned. The control keeps the low-pass memory across the rematch (the
-// pre-fix reader) and restarts ~150 ms apart: the skew storm, read off the rb it adds.
+// pair restarts aligned. The control keeps the low-pass memory across the rematch
+// and restarts ~150 ms apart: the skew storm, read off the rb it adds.
 const RP = Object.assign({}, LB, { name:'rawPause 300 ms ', rematch:{ at:8, rawPause:{ who:'B', ms:300 } } });
 const RP_MARGIN = 80;
 

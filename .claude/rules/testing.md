@@ -61,8 +61,8 @@ startPts = Date.now() right after startDuel().
   the windswept steal is uncovered).
 
 ## The headroom burst 0rb lane
-duel-desync "headroom burst 0rb": seed 0x7002, err0=30ms, base15 jit1, real
-first-start burst, |gap0|>25 -> |gap1|<=3, maxRb:0 through the L1->L2
+duel-desync "headroom burst 0rb": seed 0x7002, err0=60ms, base14 jit1, real
+first-start burst, |gap0|>50 -> |gap1|<=3, maxRb:0 through the L1->L2
 boundary into an L2 speed round, doubleEvery:2; the noburst RED twin minRb:1.
 Do not shorten, reseed or relax.
 

@@ -50,7 +50,7 @@ function drawSubhead(text, col, font){ ct(text, CW/2, SUBHEAD_Y, col || '#4a7a4a
 // A list whose rows can be greyed out and have to say why. The reason is a status message
 // like any other, so it goes to the ONE line above -- never to a height measured off the top
 // of the list. A note parked a fixed number of rows down IS the last row the moment the list
-// grows one, which is how MULTIPLAYER ended up printing its reason on top of FRIENDS. A live
+// grows one. A live
 // message outranks the reason: what just happened is newer news than why a row is grey.
 // The UNREAD dot, on any row that has something the player has not looked at. The
 // same mark the main menu puts on NEWS, so one shape means one thing everywhere. It
@@ -218,7 +218,7 @@ function _drawNewspaperBadge(now, unread) {
     ctx.save(); ctx.fillStyle='#ff3355'; ctx.shadowColor='#ff3355'; ctx.shadowBlur=8;
     ctx.beginPath(); ctx.arc(_NP_X+_NP_W-2,_NP_Y+1,3.5+Math.sin(now/220),0,Math.PI*2); ctx.fill(); ctx.restore();
 }
-function _drawNewspaperPage(now) {
+function _drawNewspaperPage() {
     const pw=CW-64, ph=CH-64, px=(CW-pw)/2, py=(CH-ph)/2, cx=CW/2;
     ctx.fillStyle='#e8e2d0'; ctx.fillRect(px,py,pw,ph);              // paper
     ctx.strokeStyle='#2a2a1e'; ctx.lineWidth=2; ctx.strokeRect(px+3,py+3,pw-6,ph-6);
@@ -247,7 +247,7 @@ function drawNews(now) {
     ctx.save();
     ctx.translate(CW/2,CH/2); ctx.rotate((1-t)*Math.PI*4);
     const s=0.05+0.95*t; ctx.scale(s,s); ctx.translate(-CW/2,-CH/2);
-    _drawNewspaperPage(now);
+    _drawNewspaperPage();
     ctx.restore();
     if(t>=1){ const multi=ANNOUNCEMENT&&ANNOUNCEMENT.pages&&ANNOUNCEMENT.pages.length>1;
         ct(multi?'L/R:page   A/ESC:back':'A:back  ESC:back', CW/2, HINT_Y, '#888', FONT.HINT); }
@@ -261,7 +261,7 @@ function drawSplashText(now) {
     // quantized to 60Hz sim ticks and the fixed-timestep loop runs 0/1/2 ticks per drawn
     // frame, so it stalls one frame then jumps the next -> visible stutter. Wall-clock is
     // continuous and matches the display cadence, so the pulse is fluent.
-    const t = (typeof performance!=='undefined' && performance.now) ? performance.now() : now;
+    const t = performance.now();
     // Slow, gentle 1.0..1.08 breathing (pure sine: no cusp, no jump) -- held still under
     // reduced motion, which asks for no idle scaling/wobble on decorative text.
     const s = _reduceMotion() ? 1 : 1 + 0.04*(1+Math.sin(t/300));
@@ -335,13 +335,13 @@ function _menuSnakeStep(){
     while(s.body.length>s.len) s.body.pop();
 }
 function _drawMenuSnake(now){
-    if(cfg.gfxMode!==1 || _reduceMotion()) return;
+    if(_simpleGfx() || _reduceMotion()) return;
     // Step off the real frame clock (performance.now), NOT the passed simNow: startDuel resets
     // simNow to 0 at tick zero, so after a 1vs1 the menu clock is SMALLER than the value captured
     // before the match. now-_mSnakeAt then goes negative, the >2000 catch-up guard (positive gaps
     // only) never fires, and the step loop stalls until simNow crawls back -- the wanderer freezes.
     // Wall-clock is monotonic, so it keeps gliding across a duel (same fix as the splash tagline).
-    const t = (typeof performance!=='undefined' && performance.now) ? performance.now() : now;
+    const t = performance.now();
     if(!_mSnake){
         _mSnake={dir:{x:1,y:0}, len:11, body:[{x:6,y:10}]};
         for(let i=1;i<_mSnake.len;i++) _mSnake.body.push({x:(6-i+COLS)%COLS,y:10});
@@ -560,12 +560,18 @@ const EV_ROSTER = { NAME_MAX: 10, DATE_R: 180, TAG_C: 470 };
 // than the screen, so it scrolls -- and it scrolls by keeping the cursor in view
 // rather than by holding a scroll position, which is one less thing to get wrong.
 const EV_CHOOSE = { TOP: MENU_TOP, ROW: 22, KEEP: 14, ID_R: 176, TAG_C: 474, NAME_MAX: 12 };
-function eventChooserFits(){
-    return Math.max(1, Math.floor(((STATUS_Y - EV_CHOOSE.KEEP) - EV_CHOOSE.TOP) / EV_CHOOSE.ROW));
+function _listFits(top, row){ return Math.max(1, Math.floor(((STATUS_Y - EV_CHOOSE.KEEP) - top) / row)); }
+function eventChooserFits(){ return _listFits(EV_CHOOSE.TOP, EV_CHOOSE.ROW); }
+// THE WINDOW of a list that can be longer than its screen: rows [from, to) are drawn, and
+// `range` says where in the list that is ('' while everything fits). It follows the CURSOR,
+// centred on it and clamped at both ends so the first and last screens are full; a cursor
+// past the last row (BACK) reads as the end of the list.
+function _listWin(n, top, row, sel){
+    const fits = _listFits(top, row);
+    if(n <= fits) return { from:0, to:n, range:'' };
+    const from = Math.max(0, Math.min(Math.min(sel, n) - Math.floor(fits/2), n - fits));
+    return { from, to:from + fits, range:(from + 1) + '-' + (from + fits) + ' OF ' + n };
 }
-// THE EVENT PAGE'S VERTICAL BUDGET. The header runs to 108, the rows start below
-// it, and everything under them has to fit between the last row and the status
-// band at STATUS_Y. Named here so the guard reads the same numbers the draw does.
 // THE EVENT PAGE'S VERTICAL BUDGET. The header runs to 108 and the rows have to
 // fit between it and the status band. The PITCH shrinks only when the set needs
 // it: an organizer's page carries eight rows and the menu pitch does not hold
@@ -842,7 +848,7 @@ function _drawGearPage(){
     });
     ctx.textAlign='center'; ctx.textBaseline='middle';
 }
-// Buy + open a box: deduct, roll, grant (item / dupe-sell / coins), trigger reveal.
+// The box reveal overlay, for 2.4 s after a box opens.
 function _drawBoxReveal(){
     const age=_msgNow()-_boxOpenAt;
     if(!(_boxOpenAt>0 && age<2400 && _boxReward)) return;
@@ -965,7 +971,7 @@ function drawShop() {
 }
 
 // ================================================================
-// CREDITS DATA
+// CREDITS (the text is CRED in assets.js)
 // ================================================================
 
 function credTotalH() { let h=0; for(const[t,v] of CRED) h += t==='gap' ? v : (CRED_H[t]||22); return h; }
@@ -1019,17 +1025,16 @@ function drawCredits() {
 // by one on the dial (see _entryInField). The returned box is the SLOTS only: the pill is
 // a control to press, not somewhere to type.
 const ENTRY_SLOT={ w:30, h:40, gap:5, y:122, dash:18, okW:46, okGap:22 };
-// THE RETURN ARROW, DRAWN RATHER THAN TYPED. Press Start 2P has no U+21B5, so the
-// glyph came from whatever font the device fell back to: small, thin, and a
-// different shape on every screen -- on a TV it was barely a mark. Three strokes
-// are the same everywhere and can fill the pill: down the right, left along the
-// bottom, and the head at the left end.
-function _drawReturnArrow(cx, cy, w, h, col){
-    const l=cx-w/2, r=cx+w/2, t=cy-h/2, b=cy+h/2, head=7;
+// THE RETURN ARROW, DRAWN RATHER THAN TYPED. Press Start 2P has no U+21B5, and the
+// font a device falls back to makes it small, thin and a different shape on every
+// screen. Three strokes are the same everywhere: down the right, left along the
+// bottom, and the head at the left end. k scales the stroke and the head.
+function _drawReturnArrow(cx, cy, w, h, col, k=1){
+    const l=cx-w/2, r=cx+w/2, t=cy-h/2, b=cy+h/2, head=7*k;
     ctx.save();
-    ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=3; ctx.lineCap='butt'; ctx.lineJoin='miter';
+    ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=3*k; ctx.lineCap='butt'; ctx.lineJoin='miter';
     ctx.beginPath(); ctx.moveTo(r,t); ctx.lineTo(r,b); ctx.lineTo(l+head,b); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(l,b); ctx.lineTo(l+head+1,b-6); ctx.lineTo(l+head+1,b+6); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(l,b); ctx.lineTo(l+head+1,b-6*k); ctx.lineTo(l+head+1,b+6*k); ctx.closePath(); ctx.fill();
     ctx.restore();
 }
 function _entryFieldBox(){
@@ -1084,7 +1089,7 @@ function drawNameEntry(now) {
         const flashing=has&&i===_nameFlashPos&&now-_nameFlashAt<350;
         if(has){ ctx.shadowColor='#7fff7f'; ctx.shadowBlur=flashing?14:1; if(nameStr[i]===' '){ctx.shadowBlur=0;ctx.fillStyle=flashing?'#ffffff':'#4a7a4a';ctx.fillRect(sx+8,sy+sh-12,sw-16,2);}else{ct(nameStr[i],sx+sw/2,sy+sh/2,flashing?'#ffffff':'#7fff7f',FONT.MENU);} ctx.shadowBlur=0; }
         else if(act){
-            const gc=chars[nameCharIdx]; ctx.globalAlpha=0.42; if(gc===' '){ctx.fillStyle='#7fff7f';ctx.fillRect(sx+8,sy+sh-12,sw-16,2);}else{ct(gc==='\r'?'\u21B5':gc,sx+sw/2,sy+sh/2,'#7fff7f',FONT.MENU);} ctx.globalAlpha=1;
+            const gc=chars[nameCharIdx]; ctx.globalAlpha=0.42; if(gc===' '){ctx.fillStyle='#7fff7f';ctx.fillRect(sx+8,sy+sh-12,sw-16,2);}else if(gc==='\r')_drawReturnArrow(sx+sw/2,sy+sh/2,18,12,'#7fff7f',0.75);else ct(gc,sx+sw/2,sy+sh/2,'#7fff7f',FONT.MENU); ctx.globalAlpha=1;
             if(Math.floor(now/400)%2===0){ctx.fillStyle='#7fff7f55';ctx.fillRect(sx+5,sy+sh-6,sw-10,2);}
         }
     }
@@ -1119,12 +1124,11 @@ function drawNameEntry(now) {
                 ctx.fillStyle=col;
                 ctx.fillRect(Math.round(dialX-bw/2),Math.round(y+sz*0.35),bw,2);
             } else if(raw==='\r'){
-                // enter key: symbol inside a key-shaped box; the selected key gets a
-                // bigger box + TITLE-size arrow so the glyph reads clearly
+                // enter key: the arrow inside a key-shaped box, both bigger on the selected key
                 const bw=d===0?32:20,bh=d===0?24:14;
                 ctx.strokeStyle=col; ctx.lineWidth=1;
                 rr(Math.round(dialX-bw/2),Math.round(y-bh/2),bw,bh,2); ctx.stroke();
-                ct('\u21B5',dialX,y,col,d===0?FONT.TITLE:sz);
+                _drawReturnArrow(dialX,y,d===0?18:11,d===0?12:7,col,d===0?0.75:0.45);
             } else {
                 ct(raw,dialX,y,col,sz);
             }
@@ -1255,8 +1259,8 @@ function _duelLook(){
     const lk=netDuelLook();
     // HIDE REMOTE COSMETICS hides the WHOLE peer, windswept gear included. A profile the
     // look zeroed is not enough on its own: _wsLook paints the sim's worn list back on top,
-    // and that list is the crowns and hats -- the most visible cosmetics in the game. An
-    // older feeder's spectator look carries no hid, which reads as -1: nobody hidden.
+    // and that list is the crowns and hats -- the most visible cosmetics in the game. A
+    // look without a hid reads as -1: nobody hidden.
     const hid = (lk && (lk.hid===0 || lk.hid===1)) ? lk.hid : -1;
     return {
         c0: lk?lk.c0:(cfg.snakeColor||0),
@@ -1269,12 +1273,12 @@ function _duelLook(){
 // in a near-miss and change hands on a pickup, so neither device's config is the truth any
 // more. Take the windswept half from _ws and the fixed cosmetics from the profiles, and a
 // blown-off crown leaves the snake on both screens at the same tick.
-// Memoized on the two list LENGTHS, which is enough: every mutation (blow, pickup, the
-// revert at a rebuild) changes one of them, and this runs twice a frame.
+// Memoized on the list's CONTENT (a won item displaces the one sharing its slot, so the
+// length alone does not change); this runs twice a frame.
 let _wsLookC = null;
 function _wsLook(items, idx){
-    if(typeof _ws==='undefined' || !_ws) return items;
-    const w=_ws.w[idx], n=_ws.w[0].length*100+_ws.w[1].length;
+    if(!_ws) return items;
+    const w=_ws.w[idx], n=w.join();
     const c=_wsLookC && _wsLookC[idx];
     if(c && c.src===items && c.n===n) return c.val;
     const val={};
@@ -1428,7 +1432,7 @@ function drawGameBoard(now) {
         ctx.restore();
     }
     // HUD sync is done once per frame in loop() (after applyWorkerFrame makes the globals
-    // current); drawDuelBoard relies on that too, so a second call here was pure duplication.
+    // current); drawDuelBoard relies on that too.
     _dbgBoostTrace();
     if((cfg.debug|0)>=3) drawTurnDebug();
 }
@@ -1439,7 +1443,7 @@ function drawGameBoard(now) {
 // can be read back off the board for a few seconds after the fact. Render-only; never the sim.
 function drawTurnDebug(){
     drawTouchDebug();
-    if(typeof _dbgTurns==='undefined' || !_dbgTurns.length) return;
+    if(!_dbgTurns.length) return;
     const nowMs=performance.now(), TTL=3500;
     ctx.save();
     ctx.textAlign='left'; ctx.textBaseline='middle';
@@ -1478,7 +1482,6 @@ function drawTurnDebug(){
 const DBG_TOUCH_REFRESH_MS=250;
 let _dbgTouchShown=null, _dbgTouchShownAt=0;
 function drawTouchDebug(){
-    if(typeof canvas==='undefined') return;
     const nowMs=performance.now();
     if(!_dbgTouchShown || nowMs-_dbgTouchShownAt>=DBG_TOUCH_REFRESH_MS){ _dbgTouchShown=_dbgTouchSnapshot(); _dbgTouchShownAt=nowMs; }
     const s=_dbgTouchShown;
@@ -1562,9 +1565,6 @@ function drawQuitConfirm() {
 // ================================================================
 // 1vs1 DUEL SCREENS
 // ================================================================
-// The TOURNAMENT row greys out until a hello has answered: a fresh id is bound by its
-// first hello, and a tournament call ahead of it is refused.
-function _ttMenuOk(){ return netTourneyOk(); }
 function drawMultiplayer() {
     // Same skeleton as the other submenus (drawSettings): grid + overlay, TITLE headline
     // at y=24 with glow 16, items from MENU_TOP in MENU_ROW steps, #888 hint at HINT_Y.
@@ -1585,13 +1585,11 @@ function drawDuelMenu() {
     drawMenuRows(items, duelSel, (_duelMsg && _msgNow()-_duelMsgAt<2600) ? _duelMsg : null);
     ct('UP/DN:nav  A:ok  ESC:back', CW/2, HINT_Y, '#888', FONT.HINT);
 }
-// MY ID: this player's identity + the friend-link QR (moved here from SETTINGS).
 // THE QR CARD, painted once for all three screens that hold one up: MY ID, the
 // tournament JOIN CODE and the event pass. They do the same job -- somebody points
 // a phone at this -- so they are the same picture, down to the module size, and a
 // person who has held one up already should not have to work out that they are
-// looking at the same thing again. That was a comment on one of the copies before
-// it was a function; now it is the function.
+// looking at the same thing again.
 //
 // White card with the spec's 4-module quiet zone, black modules, centred. Returns
 // the box so a caller can put its own line or bar under it without guessing where
@@ -1639,9 +1637,11 @@ function drawDuelLobby(){
     // find me a game". Friends follow it; BACK stays at the bottom.
     menuItem('QUICK MATCH', 84, _netLb.sel===0);   // label stays put; seeking shows as a status line below
     const startY=84+rowH;
-    fr.forEach((id,i)=>{
-        const on=_netFriendsOnline[id]===true;
-        const y=startY+i*rowH;
+    const win=_listWin(fr.length, startY, rowH, _netLb.sel-1);
+    if(win.range) ct(win.range, CW/2+170, 84, '#555', FONT.HINT);   // in the status column, on the one row that has none
+    fr.slice(win.from, win.to).forEach((id,k)=>{
+        const i=win.from+k, on=_netFriendsOnline[id]===true;
+        const y=startY+k*rowH;
         menuItem(fmtFriendId(id), y, _netLb.sel===i+1);   // the ID stays centered + selected
         _drawRowName(netFriendName(id), y, _netLb.sel===i+1);
         // The ms figure is the estimated one-way path THEIR update travels to
@@ -1656,7 +1656,7 @@ function drawDuelLobby(){
     if(!fr.length) ct('NO FRIENDS YET - SEE ADD FRIEND', CW/2, startY, '#555', FONT.HINT);
     menuItem('BACK', BACK_Y, _netLb.sel===fr.length+1);   // BACK toward the bottom, like drawSettings
     // Connecting feedback: one dot grows every 200ms while something is pending.
-    const dots='.'.repeat(1+Math.floor(((typeof performance!=='undefined')?performance.now():0)/200)%5);
+    const dots='.'.repeat(1+Math.floor(performance.now()/200)%5);
     if(_netLb.seeking) drawStatus('SEEKING A MATCH'+dots+'  (A: CANCEL)');
     else if(_netLb.msg) drawStatus(_netLb.msg.replace(/\.\.\.$/,dots));
     else if(_netHs.sent) drawStatus('INVITED '+fmtFriendId(_netHs.sent)+' - WAITING'+dots);
@@ -1699,19 +1699,20 @@ function drawFriends(){
     drawTitle('FRIENDS');
     // The line under the title is for what is HAPPENING -- a notice, a load -- and
     // nothing else. Which key does what belongs in the one key line every screen
-    // ends on, where the eye already looks for it; a second copy up here was a
-    // second place to keep in step.
+    // ends on, where the eye already looks for it.
     const notice=netStatusNotice();
     if(notice) drawSubhead(notice, '#ff8888');
     else if(_netFr.loading && !_netFr.list) drawSubhead('LOADING...');
     const rows=_netFrRows();
+    const win=_listWin(rows.length, MENU_TOP, 26, _netFr.sel);
+    if(win.range && !notice) drawSubhead(win.range);
     // What changed since the last look, for the WHOLE visit: the mark is written when
     // the screen is left, so a row that was news on the way in stays news until then.
     const fresh={};
     for(const f of netFriendsNew()) fresh[f.id]=f.kind;
     const startY=MENU_TOP, rowH=26;   // the first row where MULTIPLAYER puts its first item
-    rows.forEach((r,i)=>{
-        const y=startY+i*rowH;
+    rows.slice(win.from, win.to).forEach((r,k)=>{
+        const i=win.from+k, y=startY+k*rowH;
         menuItem(fmtFriendId(r.id), y, _netFr.sel===i);   // the ID stays centered + selected
         _drawRowName(netFriendName(r.id), y, _netFr.sel===i);
         let st, col='#555';
@@ -1752,7 +1753,7 @@ function drawDuelInvite() {
     ct("YOUR FRIEND'S CODE:", CW/2, BODY_Y, '#aaa', FONT.HINT);
     ctg(fmtFriendId(_inviteFid||''), CW/2, 102, '#ffd700', FONT.TITLE, GLOW.TEXT);   // layout-ok: the code itself, content in title size, not a heading
     ct('GOT THE GAME ON YOUR HOME SCREEN?', CW/2, 148, '#7fff7f', FONT.HINT);
-    ct('OPEN IT: 1vs1 DUEL > ADD FRIEND', CW/2, 166, '#aaa', FONT.HINT);
+    ct('OPEN IT: MULTIPLAYER > ADD FRIEND', CW/2, 166, '#aaa', FONT.HINT);
     ct('AND ENTER (OR SCAN) THIS CODE', CW/2, 184, '#aaa', FONT.HINT);
     ct('NO APP YET? SHARE > ADD TO HOME SCREEN', CW/2, 214, '#7fff7f', FONT.HINT);
     ct('THE CODE TRAVELS ALONG AUTOMATICALLY', CW/2, 232, '#aaa', FONT.HINT);
@@ -1798,7 +1799,7 @@ function drawDuelBoard(now) {
     // Level-up cover: hold the pre-GO get-ready splash while start_pts is negotiated, so it never
     // lingers on LEVEL COMPLETE. Both sides sit on this cover for the whole negotiation (a clock
     // re-sync + a server round trip), so name it RE-SYNCING -- otherwise the wait looks frozen.
-    else if(phase==='levelDone' && typeof _lvlCover!=='undefined' && _lvlCover){
+    else if(phase==='levelDone' && _lvlCover){
         drawOvBg(0.72);
         drawOverlayTitle(_rTitle);
         ct('RE-SYNCING' + '.'.repeat(1 + Math.floor(now/350)%3), CW/2, CH/2+12, '#ffd24a', FONT.HINT);
@@ -1820,10 +1821,9 @@ function drawDuelBoard(now) {
         // invited a vote that could not be honoured, on a screen the tournament takes back
         // by itself a moment later.
         // A WATCHER NEVER VOTES. It is not in this duel and has no rematch to offer,
-        // so the vote is replaced by what is actually happening. The old gate was
-        // tourneyActive(), which covered a tournament spectator only because that
-        // one IS in the tournament -- an event MONITOR is deliberately in no
-        // participant list, fell straight through, and was asked to PLAY AGAIN.
+        // so the vote is replaced by what is actually happening. The gate is
+        // netSpectating(), not tourneyActive(): an event MONITOR is in no participant
+        // list and would be asked to PLAY AGAIN.
         if(netSpectating()){
             ctg('WATCHING' + _ttDots(), CW/2, CH/2-18, '#ff9900', FONT.MENU, GLOW.TITLE);
             ctx.save(); ctx.shadowBlur=0; ct('ESC:back', CW/2, HINT_Y, '#888', FONT.HINT); ctx.restore();
@@ -1886,11 +1886,6 @@ function _ttCut(y){
     const ry = Math.round((y - (TT_ROW_H + TT_CUT_GAP) / 2) / 2) * 2;
     for(let x = CW/2 - 188; x + 6 <= CW/2 + 224; x += 12) ctx.fillRect(x, ry, 6, 2);
 }
-// What the board between matches is CALLED, from the one place that decides it. Round 1 is a
-// table of everybody and round 2 onward is a tree of survivors, and they are different enough
-// to want different names. The screens that only point AT that board take the name from here
-// too: a key hint naming it something the board never calls itself sends a player looking for
-// a screen that does not exist.
 // WHERE IN THE TOURNAMENT YOU ARE, in the one corner every tournament board keeps it in and
 // at the size of the headline it belongs to. A fact that moves from screen to screen is a
 // fact a player has to hunt for; parked in the top right of every board that has a round, it
@@ -1905,6 +1900,11 @@ function _ttHead(title, round, t){
     drawTitle(title);
     _ttWhere(round, t);
 }
+// What the board between matches is CALLED, from the one place that decides it. Round 1 is a
+// table of everybody and round 2 onward is a tree of survivors, and they are different enough
+// to want different names. The screens that only point AT that board take the name from here
+// too: a key hint naming it something the board never calls itself sends a player looking for
+// a screen that does not exist.
 function _ttBoard(t){ return (t ? (t.round | 0) : 0) >= 2 ? 'KNOCKOUT' : 'STANDINGS'; }
 // Column text: the shared ct() is centered-only, and a table needs edges.
 function _ttCol(t, x, y, col, size, align){
@@ -1913,7 +1913,7 @@ function _ttCol(t, x, y, col, size, align){
     ctx.fillText(t, x, y);
     ctx.textAlign = 'center';
 }
-function _ttClock(){ return (typeof performance !== 'undefined') ? performance.now() : 0; }
+function _ttClock(){ return performance.now(); }
 function _ttDots(){ return '.'.repeat(1 + Math.floor(_ttClock() / 200) % 5); }
 // The walkover clock as words. `left` is tourneyWalkoverLeft's answer; nothing below zero,
 // and nothing at zero unless `due` says this screen is the one still waiting -- from the
@@ -1953,7 +1953,7 @@ function _ttDrawRows(startY, rowH){
         // A row that names a PERSON is drawn as one: the name goes in the list column every
         // tournament roster uses, at the size of the row it belongs to. That column is the
         // whole difference between a room somebody is running and the actions above it.
-        if(r.name) _ttCol(_ttClip(r.name, 7), TT_X_COL, y, r.en === false ? '#555' : '#888', FONT.MENU);
+        if(r.name) _ttCol(clipName(r.name, 7), TT_X_COL, y, r.en === false ? '#555' : '#888', FONT.MENU);
         if(r.note && !last) ct(r.note, CW/2 + 176, y, sel === i ? '#ffd700' : '#666', FONT.HINT);
     });
 }
@@ -1991,9 +1991,8 @@ function drawTourneyLobby(){
     }
     // A lobby we hold. The ROWS come first because they are what a person does here; the
     // roster is what the screen SAYS, so it sits with the rest of the status, directly above
-    // the way out. The join code is not on this screen at all any more -- it has one of its
-    // own, because reading it across a room or holding a phone up to it is a job rather than
-    // a glance, and it was pushing the people it is for into the middle of the screen.
+    // the way out. The join code has a screen of its own, because reading it across a
+    // room or holding a phone up to it is a job rather than a glance.
     // The host sits at the top of its own roster: it is the one row that is there from the
     // first frame, and a list that re-sorts under a person as the room fills is a list nobody
     // can read across a table. Everyone else keeps the order the server hands them in.
@@ -2015,7 +2014,7 @@ function drawTourneyLobby(){
         if(you) _ttYou(y);
         // The ID is what every row is guaranteed to have, so it is what every row shows: a
         // player who never set a name is otherwise an entirely blank line in the roster.
-        _ttCol(_ttClip(nm || 'NO NAME', 10), TT_X_COL, y, nm ? (you ? '#7fff7f' : '#888') : '#555', FONT.MENU);
+        _ttCol(clipName(nm || 'NO NAME', 10), TT_X_COL, y, nm ? (you ? '#7fff7f' : '#888') : '#555', FONT.MENU);
         _ttCol(fmtFriendId(String((p && p.id) || '')), CW/2 + 126, y, '#cccccc', FONT.MENU, 'right');
         // The row's own size: HOST says which of these people this one is, the same way
         // the name does, and set smaller it read as a footnote to a name rather than
@@ -2056,7 +2055,6 @@ function drawTourneyCode(){
 }
 // Round 1 is a table of points; every round after it is a tree of nodes. Both are the
 // server's own words -- standings rows and bracket nodes, rendered, never recomputed.
-// ...and the same seam on the standings/bracket board, for the same reason.
 function _ttBracketBoard(t, walk){
     drawGrid(); drawOvBg(0.92);
     const ko = (t.round | 0) >= 2;
@@ -2094,16 +2092,14 @@ function _ttBracketBoard(t, walk){
             if(i === cut) _ttCut(y);
             if(me) _ttYou(y);
             _ttCol(String(r.rank != null ? r.rank : i + 1), TT_X_COL,  y, col, FONT.MENU);
-            _ttCol(_ttClip(_ttRealName(r.id), 15),          TT_X_NAME, y, col, FONT.MENU);
+            _ttCol(clipName(_ttRealName(r.id), 15),          TT_X_NAME, y, col, FONT.MENU);
             _ttCol(String(r.pts),                           CW/2 + 126, y, col, FONT.MENU, 'right');
             _ttCol(((r.diff | 0) > 0 ? '+' : '') + String(r.diff | 0), CW/2 + 216, y, col, FONT.MENU, 'right');
         });
         if(!rows.length) ct('NO MATCHES SETTLED YET' + _ttDots(), CW/2, 110, '#555', FONT.HINT);
     } else {
         // The bracket is a LIST OF MATCHES and reads at the size every other list on these
-        // screens is set at. It only ever fitted at hint size because a node was drawn as one
-        // composed sentence -- two names, then the result in words -- so the one screen read
-        // at a glance ended up in the smallest type on the game. Drawn as columns it fits at
+        // screens is set at. Drawn as columns it fits at
         // row size, because the verdict moves into the COLOUR of the pairing and costs no
         // width at all: the winner keeps the row's colour and the loser goes dark.
         (t.bracket || []).slice(0, 9).forEach((nd, i) => {
@@ -2113,7 +2109,7 @@ function _ttBracketBoard(t, walk){
             // like a match still waiting its turn, which is the one thing it is not.
             const col = live ? '#ffd700' : (st === 'settled' || st === 'confirmed') ? '#7fff7f'
                       : st === 'frozen' ? '#ff5555' : st === 'void' ? '#666' : '#888';
-            _ttCol(_ttClip(String(nd.nid || '').toUpperCase(), 5), TT_X_COL, y, col, FONT.MENU);
+            _ttCol(clipName(String(nd.nid || '').toUpperCase(), 5), TT_X_COL, y, col, FONT.MENU);
             _ttNode(nd, TT_X_NAME + 56, y, col);
             // Each stage is one level deeper than the one before it, so the bracket can say
             // what a match will be played on before anybody plays it -- and the same column
@@ -2131,9 +2127,6 @@ function drawTourneyBracket(){
     if(ui.msg) drawStatus(ui.msg);
     ct('UP/DN:nav  A:ok  ESC:back', CW/2, HINT_Y, '#888', FONT.HINT);
 }
-// A name in a column, cut to the column. One rule for every tournament list, so a name that
-// does not fit is cut the same way wherever it is read.
-function _ttClip(s, n){ s = String(s || ''); return s.length > n ? s.slice(0, n - 2) + '..' : s; }
 // One node's pairing, drawn so the RESULT costs no width: both names in the node's colour
 // while it is undecided, the winner keeping it and the loser going dark once it is not. A
 // node with one side missing is a BYE, and one that closed with nobody left to play it says
@@ -2161,11 +2154,10 @@ function _ttUnplayed(nd){
 }
 // WHAT A NODE'S CELL SAYS, decided in one pure place so the bracket grid -- the
 // most visible of the three renderings, and the only one that draws instead of
-// returning -- can be asserted like the other two, which were pure already. It
-// was not, and reverting the void rule below left every suite green.
+// returning -- can be asserted like the other two.
 function _ttNodeCell(nd){
     const st = String(nd.state || ''), ps = nd.players || [];
-    const a = _ttClip(_ttName(ps[0]), 6), b = _ttClip(_ttName(ps[1]), 6);
+    const a = clipName(_ttName(ps[0]), 6), b = clipName(_ttName(ps[1]), 6);
     // A void that never had a pairing says so. One that HAS a pairing NAMES it,
     // whatever closed it: two players who were both there are not nobody.
     if(st === 'void' && !a && !b) return { solo:'NOBODY LEFT' };
@@ -2269,14 +2261,13 @@ function _ttRoundBoard(t, b){
     _ttHead(_ttStage(b.stage, b.next), b.next | 0, t);
     const mt = b.matches | 0, hm = _duelHearts(b.hm);
     // What is about to be PLAYED, and only that. How many got through is the table right
-    // below it -- the cut is ruled across it and everything above the rule is lit -- and a
-    // legend explaining four column headings was a sentence spent on what the columns say.
+    // below it -- the cut is ruled across it and everything above the rule is lit.
     ct('LEVEL ' + (b.lvl | 0) + '  -  ' + mt + (mt === 1 ? ' MATCH' : ' MATCHES')
        + '  -  ' + hm + (hm === 1 ? ' HEART' : ' HEARTS'), CW/2, 48, '#ffd700', FONT.HINT);
     // The standings table, in the standings screen's columns and at its size: between rounds
     // it is the same board it is during one, and reading it should not be a different job.
-    // W-L-D is what kept it a fifth column too many to fit at that size, and it says in three
-    // numbers what the points beside it say in one.
+    // No W-L-D column: it is a fifth column too many at that size, and the points beside it
+    // say the same in one number.
     _ttCol('#',      TT_X_COL,  68, '#666', FONT.HINT);
     _ttCol('PLAYER', TT_X_NAME, 68, '#666', FONT.HINT);
     _ttCol('PTS',    CW/2 + 126, 68, '#666', FONT.HINT, 'right');
@@ -2297,7 +2288,7 @@ function _ttRoundBoard(t, b){
         if(i === cut) _ttCut(y);
         if(me) _ttYou(y);
         _ttCol(String(r.rank != null ? r.rank : i + 1), TT_X_COL,  y, col, FONT.MENU);
-        _ttCol(_ttClip(_ttRowName(r), 15),              TT_X_NAME, y, col, FONT.MENU);
+        _ttCol(clipName(_ttRowName(r), 15),              TT_X_NAME, y, col, FONT.MENU);
         _ttCol(String(r.pts != null ? r.pts : 0),       CW/2 + 126, y, col, FONT.MENU, 'right');
         _ttCol(((r.diff | 0) > 0 ? '+' : '') + String(r.diff | 0), CW/2 + 216, y, col, FONT.MENU, 'right');
         // The one thing the rule cannot say: this player is not out, they WALKED OUT. It is
@@ -2383,13 +2374,12 @@ function drawTourneyPodium(){
     // redraws only while particles fly, and the tid is what re-arms it for the next one.
     if(known && mine === 0 && _ttFwTid !== t.tid){
         _ttFwTid = t.tid; fireworks = []; spawnFireworks(_ttClock());
-        if(typeof Snd !== 'undefined') Snd.sfxPlay('perfect', cfg.music);   // the voice the perfect-level burst rides
+        Snd.sfxPlay('perfect', cfg.music);   // the voice the perfect-level burst rides
     }
     const host = _ttRealName(t.host).slice(0, 12);
     if(host) drawSubhead('HOSTED BY ' + host, '#888');
     // ONE size for all three places: a podium is a ranking and the colours already carry it.
-    // Drawing first place bigger than the rest made the screen top-heavy and left the other
-    // two looking like a footnote to it.
+    // A bigger first place makes the screen top-heavy and the other two a footnote to it.
     const place = [['1ST', '#ffd700', 116], ['2ND', '#cccccc', 146], ['3RD', '#cd7f32', 176]];
     place.forEach((pl, i) => {
         if(!pod[i]) return;
@@ -2474,8 +2464,7 @@ function drawEventPage(){
     const when = eventWhen(e);
     if(word) drawSubhead(when ? word + '  ' + when : word, wcol);
     // ONE STEP for the whole header block, so the gap under the description is the
-    // same as the gap above it. It was 18 against 22 and the last line sat visibly
-    // closer to the one before it than that one did to the state.
+    // same as the gap above it.
     let y = BODY_Y;
     if(e.descr){ ct(String(e.descr).substring(0, 46), CW/2, y, '#aaa', FONT.HINT); y += EV_PAGE.BODY_STEP; }
     // WHO IS IN IT AND WHOSE IT IS, on ONE line in the settings band under BACK,
@@ -2492,7 +2481,7 @@ function drawEventPage(){
         if(eventIsMember() && e.members != null) bits.push((e.members|0) + ' JOINED');
         if(e.organizer_name) bits.push('HOSTED BY ' + String(e.organizer_name).substring(0, 15));
         // Joined BY a dash: two facts on one line read as one run of words without
-        // something between them, and the gap alone was not enough at this size.
+        // something between them, and the gap alone is not enough at this size.
         if(bits.length) ct(bits.join(' - '), CW/2, BAND_Y, '#4a7a4a', FONT.HINT);
     }
     const rows = eventRows(), rh = _evRowH(rows.length);
@@ -2603,19 +2592,11 @@ function drawEventChooser(){
         ct('A:ok  ESC:back', CW/2, HINT_Y, '#888', FONT.HINT);
         return;
     }
-    const fits = eventChooserFits();
-    // The window follows the CURSOR: centre it where the list is longer than the
-    // screen, and clamp at both ends so the first and last screens are full.
-    let from = 0;
-    if(rows.length > fits){
-        const want = (sel >= rows.length ? rows.length : sel) - Math.floor(fits/2);
-        from = Math.max(0, Math.min(want, rows.length - fits));
-    }
-    const shown = Math.min(fits, rows.length - from);
     // Only a list longer than the screen says where in it you are; the title
     // already says what the list is.
-    if(rows.length > fits) drawSubhead((from + 1) + '-' + (from + shown) + ' OF ' + rows.length);
-    for(let k = 0; k < shown; k++){
+    const win = _listWin(rows.length, EV_CHOOSE.TOP, EV_CHOOSE.ROW, sel), from = win.from;
+    if(win.range) drawSubhead(win.range);
+    for(let k = 0; k < win.to - from; k++){
         const r = rows[from + k], y = EV_CHOOSE.TOP + k*EV_CHOOSE.ROW;
         const e = r.e;
         menuItem(clipName(String(e.name || e.eid).toUpperCase(), EV_CHOOSE.NAME_MAX), y,
@@ -2643,8 +2624,10 @@ function drawEventMembers(){
     const rows = eventMemberRows(), sel = eventMemberSel(), ui = eventUi(), org = eventIsOrganizer();
     const ask = eventMemberAsk();
     const startY = MENU_TOP, rowH = 24;
-    rows.forEach((m,i)=>{
-        const y = startY + i*rowH, on = sel===i, st = String(m.state || 'member');
+    const win = _listWin(rows.length, startY, rowH, sel);
+    if(win.range) drawSubhead(win.range);
+    rows.slice(win.from, win.to).forEach((m,k)=>{
+        const i = win.from + k, y = startY + k*rowH, on = sel===i, st = String(m.state || 'member');
         // THREE COLUMNS, and they have to clear each other at their widest. The name
         // is CENTRED, so it grows both ways -- and a selected one grows further still,
         // because menuItem draws it as '> NAME <'. At 15 characters that ran straight

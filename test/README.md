@@ -11,7 +11,7 @@ Everything here is headless Node against the real `js/*` (loaded in a VM by
 ## Test tiers
 
 `test/checks.sh` runs in tiers so the local pre-commit hook stays snappy while the
-full regression coverage still gates every deploy:
+full regression coverage still runs on every push:
 
     bash test/checks.sh          FAST tier -- the local pre-commit hook. Every cheap
                                  guard: syntax, ASCII, sim determinism + invariants,
@@ -19,8 +19,8 @@ full regression coverage still gates every deploy:
                                  (net-handshake, smoke-worker, duel-sync, duel-warn,
                                  duel-touch).
     bash test/checks.sh --full   REGRESSION tier -- FAST plus the heavy duel sweeps
-                                 below. CI runs this on every push/PR, so it gates the
-                                 auto-deploy to Pages.
+                                 below. CI runs this on every push/PR, as a detector:
+                                 Pages deploys on the same push regardless.
     bash test/checks.sh --live   LIVE tier -- the two contracts that can only be proven
                                  against a deployed server, run AHEAD of the FAST tier:
                                  the peer-net direct-connection hint (test/peer-net.sh)
@@ -165,14 +165,13 @@ desync verdict as stale-vs-real against the ring-agreement history.
 
 ### duel-warn.js  (FAST tier -- the CONNECTION LOST banner guard)
 
-Drives the real receive path with crafted refused packets and asserts the banner text
-`netDuelWarn()` reports. A LONE refused peer packet is normal jitter under independent
-clocks -- the redundant resend re-delivers that input a beat later at a usable tick, so
-the two worlds never diverge -- yet refusing one packet used to arm the 3s banner, a
-scary self-healing flash on a healthy link. The guard proves a lone future/stale/future-
-pts refusal shows NO banner, while a sustained burst (a real one-sided stall) and total
-silence still do. Divergence itself is caught separately by the hash -> DESYNC, never by
-this banner, so the debounce drops no real signal.
+Drives the real receive path with crafted packets and asserts the banner text
+`netDuelWarn()` reports. CONNECTION LOST is a pure silence detector: a refused input
+(future, stale, future pts), alone or as a sustained burst, shows NO banner, because a
+link that still delivers anything is connected. Total silence past the warn bar shows it,
+any packet (a bare ping included) clears it, and so does a peer whose sim stands still
+while its packets keep coming. An unhealed hash divergence shows OUT OF SYNC instead;
+silence outranks it.
 
 ### duel-desync.js  (REGRESSION tier -- the boost-lockstep guard)
 
@@ -183,13 +182,13 @@ desync on the boost path.
     clean-boost      phase offset only, no loss -- isolates the boost/rollback path
     lossy-boost      + 5% packet loss           -- stresses the redundancy/loss window
     long-levels      longer run to levels 2-3   -- exercises the level-boundary path
-    headroom burst   clocks start 30ms apart    -- the CRUCIAL 0-rollback lane: the
+    headroom burst   clocks start 60ms apart    -- the CRUCIAL 0-rollback lane: the
                                                    production first-start clock burst
                                                    (startBurst) must close the pts gap
                                                    to <=3ms; play then holds ZERO
                                                    rollbacks (maxRb 0) on a wire that
-                                                   alone uses 96% of the one-tick
-                                                   budget (15+1 = 16ms of 16.67ms; the
+                                                   alone uses 90% of the one-tick
+                                                   budget (14+1 = 15ms of 16.67ms; the
                                                    burst residual eats what is left),
                                                    through the REAL L1->L2 boundary
                                                    into a speed round BOTH clients

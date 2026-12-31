@@ -706,8 +706,8 @@ async function passBreak(opts){
 
     // ---- 12. the node states that never produce a match ------------------------------
     // A bye, a void and a freeze all close a node without two players ever meeting, and the
-    // bracket has to say so: they used to render exactly like a match still awaiting its
-    // turn, which is the one thing they are not. The line is a pure function of one node,
+    // bracket has to say so: they must not render like a match still awaiting its
+    // turn, the one thing they are not. The line is a pure function of one node,
     // so it is checked as one, against the shape projectNodes() actually sends.
     const L = nd => C[0].line(nd);
     A(L({ nid:'ko1.1', players:[IDS[0], null], state:'settled', winner:IDS[0], draw:false, score:null })
@@ -1052,9 +1052,8 @@ async function passBreak(opts){
         A(H.phase() === 'tourneyQuit' && H.from() === 'tourneyCeremony',
           '20: the ending was not asked about (' + H.phase() + ' from ' + H.from() + ')');
 
-        // The housekeeping tick. It used to read state on a timer, and the dialog was
-        // overwritten within one cadence of opening it; a tick reads nothing now and must
-        // move nothing.
+        // The housekeeping tick reads nothing and must move nothing: a state read on a timer
+        // would overwrite the dialog within one cadence of opening it.
         W.clock(6000); H.tick(); await W.settleAsync();
         A(H.phase() === 'tourneyQuit', '20: a state poll answered the question by itself (now ' + H.phase() + ')');
         // ...and a signal, which arrives on nobody's schedule at all.

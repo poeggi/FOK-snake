@@ -35,7 +35,7 @@ const EARLY_HEART_TTL=T(600);   // 10s early-heart lifespan
 const SPAWN_PROTECT=T(60);      // 1s post-spawn collision immunity
 const _SLOW_DUR=T(1800);        // 30s time-warp slow
 
-// ---- SIM STATE (moved out of game.js so the sim owns it and can run in a Worker) ----
+// ---- SIM STATE (the sim owns it, so it can run in a Worker) ----
 // phase is shared with the UI: the sim owns it during gameplay (levelReady..nameEntry);
 // the UI sets it for menus. _shimmerThreshold feeds the render-only gown shimmer.
 let phase = 'splash';
@@ -176,7 +176,7 @@ function _duelStealRoll(){
     // Where it lands: a few cells off one flank of the victim's heading, give or take a cell
     // fore or aft, and CLAMPED to the board rather than wrapped -- gear knocked off at an edge
     // settles against that edge instead of sailing over it and landing a screen away from the
-    // pass that caused it. Blocked cells (snakes, bars, the other collectibles) fall back to the
+    // pass that caused it. Blocked cells (snakes, bars, gem, heart, pellet) fall back to the
     // ordinary free-cell scan, which is deterministic too. Clamping moves the cell, never the
     // number of rng draws, so the shared stream stays in step either way.
     const P = players[v], H = P.snake[0], d = P.dir;
@@ -231,7 +231,8 @@ function startGame(seed, bestScore) { players = null; duelWinner = -1; _ws = nul
 // (both at once = draw). Gem = level*100 to the eater, +2 growth (classic normal).
 // TWIST: whoever eats the level-finishing gem earns a heart back (capped at 3).
 // Hitting the opponent kills you; head-on / simultaneous gem grab kills both.
-// No power-ups, no coins/achievements (economy protection).
+// No coins/achievements (economy protection). The collectibles run on the single-player
+// implementation (_spawnExtras / _takePickups).
 // A duel snake's spawn length, and the floor a CHOMP may chew it down to. A snake is
 // always a head AND a body: a lone head reads as a broken render, not as a hit taken.
 // SNAKE_MIN_LEN is the floor EVERY bite respects, in every mode: a bite that would leave a
@@ -283,10 +284,9 @@ function _duelLevelSeed(base, lvl){ return (((base >>> 0) + Math.imul(lvl >>> 0,
 // stream to (gameSeed, level) so both clients build the identical board. A RESPAWN passes
 // false and leaves the rng where play left it -- the two sims are already in lockstep on
 // _rngState (hashed + rollback-restored), so continuing the stream hands both clients the
-// SAME fresh gem/barricade/speed-round variant, exactly like single player. Re-seeding on a
-// respawn is what pinned every death to the identical board.
-function _duelBeginLevel(reseed) {
-    if(reseed === undefined) reseed = true;
+// SAME fresh gem/barricade/speed-round variant, exactly like single player; a re-seed on a
+// respawn would pin every death to the identical board.
+function _duelBeginLevel(reseed = true) {
     // LEVEL_CFG has 10 entries; a duel is endless, so past level 10 it reuses the last
     // (hardest) config rather than reading off the end and throwing mid-match.
     const li = Math.min(level, LEVEL_CFG.length) - 1;
@@ -399,15 +399,12 @@ function startDuel(seed, ws, lvl) {
     // begin it at the same server-issued start_pts, so both begin it at tick 0.
     simTick = 0; simNow = 0;
     // Classic-mode globals survive from this device's last single-player game and the duel
-    // never resets them. The crystal, the warp and the gouranga line are all part of the duel
-    // agreement now, and _gAt is hashed too, so two devices arriving with different last games
-    // disagree at tick 0 over state neither one is using. Zero them so a duel is a function of
-    // seed + inputs only (see the field-list rule in .claude/rules/duel.md).
+    // never resets them. _duelBeginLevel below rebuilds the board state (heart, crystal, warp,
+    // gouranga line, _nmWasAdjacent); these are the leftovers it does not touch, and two devices
+    // arriving with different last games would disagree at tick 0 over the hashed ones. Zero them
+    // so a duel is a function of seed + inputs only (see the field-list rule in .claude/rules/duel.md).
     _gAt = 0;
-    heart = null; heartAt = 0; heartIsEarly = false; _earlyHeartUsed = false; _earlyHeartTrigger = -1; _earlyHeartCount = 0;
-    timeCrystal = null; timeCrystalAt = 0; _slowMode = false; _slowModeAt = 0;
-    _gourangaLine = []; _gourangaActive = false; _gourangaEaten = 0; _gourangaSteps = 0;
-    _nmWasAdjacent = false;
+    heartIsEarly = false; _earlyHeartUsed = false; _earlyHeartTrigger = -1; _earlyHeartCount = 0;
     deathMsg = '';   // hashed on the wire: a message left by this device's last game (single
                      // player or a previous duel) would make tick 0 hash differently on the two
                      // clients and read as a desync until the first death overwrote it.
@@ -425,9 +422,6 @@ function startDuel(seed, ws, lvl) {
     _duelBeginLevel();
     emit({t:'munpause'}); emit({t:'showhud',v:true});
 }
-// A contested-heart cell as close to board center as is free: neutral ground both snakes
-// can reach. Scanned center-outward in a fixed order (no rng), so it never moves the shared
-// PRNG stream and both clients pick the identical cell.
 // ---- COLLECTIBLES: one implementation, every mode --------------------------------
 // The three things that can appear with a fresh gem, and the two that are taken off the
 // board by a head, live here ONCE and are called from both spawn paths and both step
@@ -448,10 +442,10 @@ function _gourangaMaybe(blocked){
 }
 // The two rare pickups that sit BESIDE a gem, in this order. Rolled per gem spawn off the
 // shared stream, so both clients of a duel reach the same verdict. `blocked` already holds
-// the snakes and bars; the gem and whatever else is on the board is added per roll, since a
-// pickup must never land on top of another.
+// the snakes and bars; each roll adds the gem, the heart and (for the crystal) the pellet. A
+// standing crystal and the gouranga line are in nobody's set, so two pickups can share a cell.
 function _spawnExtras(blocked){
-    // No pellets on level 1 (nothing to smash through yet is worth 5.5s of power).
+    // No pellets on level 1 (nothing to smash through yet is worth 9s of power).
     // The level gate sits AFTER the rng() call so the stream is identical either way.
     if(!powerPellet && !_powerMode && rng() < 0.002*_X10() && level >= 2){
         const ppB = new Set(blocked);
@@ -502,6 +496,9 @@ function _gourangaSwept(){
     _gourangaActive = false;
     return _gourangaSteps <= GOURANGA_MAX_MOVES;
 }
+// A contested-heart cell as close to board center as is free: neutral ground both snakes
+// can reach. Scanned center-outward in a fixed order (no rng), so it never moves the shared
+// PRNG stream and both clients pick the identical cell.
 function _duelHeartCell(blocked) {
     const cx = Math.floor(COLS/2), cy = Math.floor(ROWS/2);
     for(let r = 0; r < Math.max(COLS, ROWS); r++) {
@@ -529,7 +526,7 @@ function _duelSpawnGem() {
     // gates are all synced state so both clients take the same branch and consume the rng in
     // lockstep; the cell is chosen without rng (see _duelHeartCell).
     if(!heart && level >= 2 && players.some(p => p.lives < _duelHeartsMax) && rng() < 0.05 * _X10()) {
-        const hB = new Set(players[0].snake.concat(players[1].snake, bars).map(ck));
+        const hB = occupied();
         hB.add(ck(gem)); if(powerPellet) hB.add(ck(powerPellet));
         const hc = _duelHeartCell(hB);
         if(hc) { heart = hc; heartAt = simNow; }
@@ -1104,14 +1101,13 @@ function update() {
                 // (the host answers with go {why:'respawn'} -> 'startDuelRespawn'). The halt is
                 // LEVEL-triggered, not edge-triggered: the hold re-announces itself every
                 // _HALT_RE ticks for as long as it stands -- the same retried-until-answered
-                // rule every other 2.6 transition follows. A one-shot emit here wedged BOTH
-                // clients in 'dying' for good whenever the host missed the single edge:
-                // refused because another boundary (a recovery resume) held the one-boundary
-                // guard, or never crossed because a full resync adopted a state already past
-                // DEATH_DUR. Repeats are free: netDuelHalt is host-gated and _netStartRespawn
+                // rule every other transition follows. A one-shot emit is lost whenever the host
+                // misses the single edge (another boundary holds the one-boundary guard, or a
+                // full resync adopts a state already past DEATH_DUR), and both clients then sit
+                // in 'dying' for good. Repeats are free: netDuelHalt is host-gated and _netStartRespawn
                 // folds them into the one open boundary.
                 // DEATH_DUR (84 ticks) outlasts RB_DEPTH (64), so the deepest late input cannot
-                // reach back past the crossing: a halt, once announced, can no longer be undone by
+                // reach back past the crossing: a halt, once announced, cannot be undone by
                 // a rollback, and no go {why:'respawn'} arrives for a death that has vanished.
                 if(Math.round((now-phaseAt-DEATH_DUR)/TICK_MS)%_HALT_RE===0) emit({t:'duelHalt'});
             }

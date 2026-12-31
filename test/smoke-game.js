@@ -93,6 +93,11 @@ runTest('SMOKE-GAME', `
       if(!_splashFast || _splashFastStart !== 10300 || _splashFastBase !== 0) throw 'a press in the hold fast-forwards from frame 0: ' + JSON.stringify([_splashFast, _splashFastStart, _splashFastBase]);
       _splashFast = false; simNow = 11700; splashFastStart();
       if(Math.abs(_splashFastBase - 1.2) > 1e-9) throw 'a press after the hold carries the clock, minus the hold: ' + _splashFastBase;
+      _splashFast = false; handleKey('ArrowDown', null);
+      if(Math.abs(_splashFastBase - 1.2) > 1e-9) throw 'an arrow key fast-forwards off the same clock as a press: ' + _splashFastBase;
+      simNow = 12000; handleKey('ArrowDown', null); splashFastStart();
+      if(_splashFastStart !== 11700) throw 'a repeat re-anchored a fast-forward already running';
+      simNow = 11700;
       // The frame is FROZEN through the hold and the dark lead (nothing on it moves), and
       // redrawn once the coin is due, the fast-forward is on or the exit plays.
       const sp = SCREENS.splash; _splashFast = false; _splashExiting = false;
@@ -183,6 +188,10 @@ runTest('SMOKE-GAME', `
     _ws.it.at=simTick; drawDuelBoard(simNow);   // landed
     if(!_duelLook().i1.shades) throw 'the duel look dropped a windswept item the sim still has';
     if(_duelLook().i0.crown) throw 'a blown-off item is still worn in the duel look';
+    // A won item DISPLACES the one sharing its slot: the list keeps its length and changes its content.
+    _ws.w[0]=['crown']; if(!_duelLook().i0.crown) throw 'the worn crown is not in the look';
+    _ws.w[0]=['halo']; if(_duelLook().i0.crown || !_duelLook().i0.halo) throw 'a same-length swap left the old item in the duel look';
+    _ws.w[0]=[];
     // The landed item is a backlit TILE and the shock ring at the loser's head is its twin:
     // both are lit by _wsOwnerHue, so the board says WHOSE gear is loose, not just where it
     // fell. One colour per victim, and the two victims must not look alike.
@@ -210,7 +219,7 @@ runTest('SMOKE-GAME', `
         const hl0 = _duelLook();
         if(Object.keys(hl0.i0).length) throw 'the hidden peer at P0 still wears gear: ' + JSON.stringify(hl0.i0);
         if(!hl0.i1.shades) throw 'hiding P0 took P1 windswept gear with it';
-        netDuelLook = () => ({ c0:0, c1:1, i0:{}, i1:{} });   // an older feeder ships no hid
+        netDuelLook = () => ({ c0:0, c1:1, i0:{}, i1:{} });   // a look with no hid
         if(!_duelLook().i1.shades) throw 'a look with no hid must hide nobody';
     } finally { netDuelLook = _realDuelLook; }
     log('hide remote cosmetics ok: the hidden slot loses its windswept gear too');

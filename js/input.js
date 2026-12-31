@@ -24,15 +24,14 @@ function _inPlay(){ return phase==='playing'||phase==='duel'; }
 // THE input-side answer to "which snake is mine", and the only one. The classic globals
 // (dir/boostDir/boosting/snake) belong to the SINGLE-PLAYER snake and a duel never writes
 // them -- it lives in players[] -- so every gesture-side READ has to resolve an index, and
-// every place that resolved one by hand was a place the two modes could drift apart: the
-// boost test read `boosting` in a duel (permanently false, so boost died on the next finger
-// movement) and the anti-spiral guard read `dir` (so the guard never armed in a duel at all).
+// a read that skips it sees the single-player globals: `boosting` is permanently false in a
+// duel and `dir` never arms the anti-spiral guard.
 // The mapping already exists in _armIndex -- it is what every steer and arm is authored
 // through -- so the reads go through it too and the gesture layer cannot disagree with the
 // sim about whose snake it is steering. Classic mode returns the globals, because there they
 // ARE our snake; spectating returns an empty snake, because there none is.
 function _mySnake(){
-    if(typeof players === 'undefined' || !players)
+    if(!players)
         return { dir:     (typeof dir      !== 'undefined') ? dir      : null,
                  boostDir:(typeof boostDir !== 'undefined') ? boostDir : null,
                  boosting:(typeof boosting !== 'undefined') ? !!boosting : false,
@@ -515,7 +514,7 @@ const UI_INPUT = {
             else phase = tourneyUi().from || 'tourneyLobby';
         },
         back(){ if(tourneyUi().ask){ tourneyAskAnswer(false); return; } phase = tourneyUi().from || 'tourneyLobby'; },
-        other(key){ if(key==='y'||key==='Y'){ this.confirm(); return true; } return false; },
+        other(key){ if(key==='y'||key==='Y'){ quitConfirmSel=0; this.confirm(); return true; } return false; },
     },
     tourneyCeremony: {
         // Nothing to choose here: the match is being set up and the next thing to happen
@@ -603,8 +602,7 @@ const UI_INPUT = {
     },
     shop: {
         nav(key){
-            const onBoxes = shopPage===BOX_PAGE, onGear = shopPage===GEAR_PAGE;
-            const items = onBoxes ? _boxList() : onGear ? _gearList() : SHOP_ITEMS.filter(it=>(it.page||0)===shopPage);
+            const items = _shopList();
             if(items.length) shopSel=_navStep(key, shopSel, items.length);
             if(key==='ArrowLeft'){ shopPage=(shopPage-1+SHOP_PAGES)%SHOP_PAGES; shopSel=0; Snd.sfxPlay('nav',cfg.music); }
             else if(key==='ArrowRight'){ shopPage=(shopPage+1)%SHOP_PAGES; shopSel=0; Snd.sfxPlay('nav',cfg.music); }
@@ -614,8 +612,7 @@ const UI_INPUT = {
         // both land here, so tapping a purchased item wears/unwears it on ANY tab.
         confirm(){
             const onBoxes = shopPage===BOX_PAGE, onGear = shopPage===GEAR_PAGE;
-            const items = onBoxes ? _boxList() : onGear ? _gearList() : SHOP_ITEMS.filter(it=>(it.page||0)===shopPage);
-            const item = items[shopSel];
+            const item = _shopList()[shopSel];
             if(!item) return;
             if(onBoxes){ _openBox(item); return; }
             if(_shopToggleWear(item)) return;   // owned wearable, any tab: wear/unwear
@@ -642,8 +639,7 @@ const UI_INPUT = {
         },
         space(){   // wear/unwear via the SAME shared path as OK/tap; an unowned item just buzzes
             if(shopPage===BOX_PAGE) return;
-            const items = shopPage===GEAR_PAGE ? _gearList() : SHOP_ITEMS.filter(it=>(it.page||0)===shopPage);
-            const item = items[shopSel];
+            const item = _shopList()[shopSel];
             if(!_shopToggleWear(item) && item && !(cfg.shopItems||{})[item.id]) Snd.sfxPlay('fail',cfg.music);
         },
         back: _backToMenu,
@@ -680,7 +676,7 @@ const UI_INPUT = {
             else { phase=prevPhase; Snd.duck(false); }   // back to the game at full volume
         },
         back(){ phase=prevPhase; Snd.duck(false); },
-        other(key){ if(key==='y'||key==='Y'){ this.confirm(); return true; } return false; },
+        other(key){ if(key==='y'||key==='Y'){ quitConfirmSel=0; this.confirm(); return true; } return false; },
     },
     resetConfirm: {
         nav: _navQC,
@@ -710,7 +706,7 @@ const UI_INPUT = {
             else _duelExit();
         },
         back: _duelExit,
-        other(key){ if(key==='y'||key==='Y'){ this.confirm(); return true; } return false; },
+        other(key){ if(key==='y'||key==='Y'){ quitConfirmSel=0; this.confirm(); return true; } return false; },
     },
     nameEntry: {
         nav(key){
@@ -783,11 +779,7 @@ function handleKey(key, pde) {
         // Space/Enter start the game. Everything else is ignored (no preventDefault)
         // so browser/OS shortcuts keep working on the splash screen.
         if(key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
-            if(!_splashFast && !_splashExiting) {
-                _splashFast = true;
-                _splashFastStart = simNow;
-                _splashFastBase = (simNow - phaseAt) / 1000;
-            }
+            splashFastStart();
             return;
         }
         if(key === 'Enter' || key === ' ') { triggerSplashExit(); if(pde) pde(); return; }
@@ -962,8 +954,8 @@ if(typeof window !== 'undefined' && window.addEventListener){
 const _canvasDown = e => {
     if(e.pointerType === 'touch') return;
     e.preventDefault();
-    // A camera-viewfinder click cycles the camera (on pointerup) -- it must NOT also add a
-    // character to the friend ID. This guard was missing, so clicking the camera advanced the ID.
+    // A camera-viewfinder click cycles the camera (on pointerup); it must not also add a
+    // character to the friend ID.
     if(_scanFor() && _scanInVF(e.clientX, e.clientY)) return;
     // A pointer click (mouse / TV remote) acts as OK: start on splash, add-a-letter
     // in name entry, confirm/select in every other menu. Not during gameplay.
@@ -1130,14 +1122,14 @@ function _dbgBoostTrace(){
     if((cfg.debug|0)<3){ _dbgBoostSeen[0]=false; _dbgBoostSeen[1]=false; return; }
     for(let p=0;p<2;p++){
         const i=_armIndex(p);
-        const P=(typeof players!=='undefined'&&players)?(i>=0?players[i]:null):(p===0?{snake,boosting}:null);
+        const P=players?(i>=0?players[i]:null):(p===0?{snake,boosting}:null);
         const on=!!(P&&P.boosting), sn=P&&P.snake;
         if(on!==_dbgBoostSeen[p]&&sn&&sn[0]) _dbgTurnLog(sn[0],on?'BoostStart':'BoostEnd',-1,0,false,0);
         _dbgBoostSeen[p]=on;
     }
 }
 // DEBUG L3 (ANY input): a real 90-degree turn from any source -- keyboard, TV remote, dpad or
-// touch -- drops the same on-board marker, so the trace is no longer touch-only. handleKey
+// touch -- drops the same on-board marker. handleKey
 // calls this at each steer; touch fills _dbgTurnCtx first with its gesture distance/run/guard,
 // other sources leave it null (the marker then shows just the direction, dist -1). The current
 // heading is read from the snake itself (head vs neck) so it needs no separate dir mirror.
@@ -1147,7 +1139,7 @@ function _dbgDirKey(d){ return d.y<0?'ArrowUp':d.y>0?'ArrowDown':d.x<0?'ArrowLef
 function _dbgSteerLog(p, d){
     if((cfg.debug|0)<3){ _dbgTurnCtx=null; return; }
     let sn;
-    if(typeof players!=='undefined' && players){ const i=_armIndex(p); sn=(i>=0&&players[i])?players[i].snake:null; }
+    if(players){ const i=_armIndex(p); sn=(i>=0&&players[i])?players[i].snake:null; }
     else sn=(typeof snake!=='undefined')?snake:null;
     if(sn && sn[0] && sn.length>=2){
         const cur=_stepDir(sn[1],sn[0]);
@@ -1197,9 +1189,9 @@ let _swipeBaseAt=0;      // when _swipeBase was last placed; the DEBUG L3 readou
 // between two readout refreshes and the painter takes ONE snapshot per refresh, so the numbers
 // hold still long enough to be read: the finger's mean position and mean speed over the window,
 // whether it counted as resting for most of it, the anchors, and the last direction sent in play.
-let _dbgTouch=null, _dbgResting=false, _dbgSent=null;
-const _dbgAcc={sx:0,sy:0,n:0,len:0,rest:0,t0:0,t1:0};
-function _dbgAccReset(){ _dbgAcc.sx=0; _dbgAcc.sy=0; _dbgAcc.n=0; _dbgAcc.len=0; _dbgAcc.rest=0; _dbgAcc.t0=0; _dbgAcc.t1=0; }
+let _dbgTouch=null, _dbgSent=null;
+const _dbgAcc={sx:0,sy:0,n:0,len:0,t0:0,t1:0};
+function _dbgAccReset(){ _dbgAcc.sx=0; _dbgAcc.sy=0; _dbgAcc.n=0; _dbgAcc.len=0; _dbgAcc.t0=0; _dbgAcc.t1=0; }
 // One snapshot for the painter: copies, never the live anchors (the reader mutates those in
 // place between two refreshes); the speed is travel over the span the samples actually cover.
 // REST is the reader's own state, plus the still finger the reader has not sampled yet (no
@@ -1304,8 +1296,8 @@ document.addEventListener('touchstart',e=>{
     // A panel that is up owns the pointer, exactly as it owns the keyboard. Arming a gesture
     // here would preventDefault() the tap -- and a prevented touchstart is a click the browser
     // never synthesises, so the panel's own buttons go dead -- and then answer finger-up with
-    // handleKey('Enter'), pressing whatever menu item sits behind the glass. Both reported
-    // symptoms are that one line, so bail before either: no arm, no preventDefault, real clicks.
+    // handleKey('Enter'), pressing whatever menu item sits behind the glass. So bail
+    // before either: no arm, no preventDefault, real clicks.
     if(!t || _ringEl || _inControlMask(t.clientX,t.clientY)) return;
     e.preventDefault();
     // The on-screen keyboard belongs to the FIELD, not to the whole screen. A finger that
@@ -1323,7 +1315,7 @@ document.addEventListener('touchstart',e=>{
     if(_swipeBase) gameBoostEnd(0);
     _swipeId=t.identifier; _swipePhase0=phase; _swipeInPlay=_inPlay(); _swipeResting=false; _swipeTurnAt=-Infinity; _swipeIntentDir=null; _turnReset();
     _swipeBase={x:t.clientX,y:t.clientY}; _swipeFollow={x:t.clientX,y:t.clientY}; _swipeBaseAt=performance.now(); _swipeLastDir=null; _swipeRefDir=null; _swipeLastMoveAt=performance.now(); _swipeLastMovePos={x:t.clientX,y:t.clientY}; _swipeTouchStartAt=performance.now(); _swipedThisTouch=false; _menuHDir=null;
-    _dbgTouch=((cfg.debug|0)>=3)?{x:t.clientX,y:t.clientY}:null; _dbgResting=false; _dbgAccReset();
+    _dbgTouch=((cfg.debug|0)>=3)?{x:t.clientX,y:t.clientY}:null; _dbgAccReset();
 },{passive:false});
 document.addEventListener('touchmove',e=>{
     if(!_swipeBase||phase==='splash') return;
@@ -1359,7 +1351,6 @@ document.addEventListener('touchmove',e=>{
     const grain=!!_swipeLastMovePos&&moved>=step;   // this sample covers a checkpoint grain
     if(grain&&now-_swipeLastMoveAt<=win) _swipeResting=false;   // covered inside the window: the finger is moving again
     else if(now-_swipeLastMoveAt>win&&moved<SWIPE_N) _swipeResting=true;
-    _dbgResting=_swipeResting; if(_swipeResting&&(cfg.debug|0)>=3) _dbgAcc.rest++;
     if(_swipeResting){
         _swipeLastDir=null; _swipeRefDir=null;
         // In play the anchor follows a resting finger (to the last checkpoint, at most
@@ -1618,7 +1609,7 @@ nameInp.addEventListener('keydown', e => {
 // through our own decoder in qr.js (iOS has no BarcodeDetector).
 // ================================================================
 let _scanStream=null, _scanVideo=null, _scanState='off';   // off|starting|live|denied
-let _scanOk='', _scanOkAt=0;   // successful read: shown briefly before the auto-submit
+let _scanOk='';   // successful read: shown briefly before the auto-submit
 let _scanManualOff=false;      // user tapped the viewfinder to switch the camera off
 let _scanZoom=1;               // viewfinder + decode digital zoom (1 or 2); tap cycles x1 -> x2 -> off
 let _scanBusy=false, _scanCv=null, _scanCtx=null, _scanFrame=0;
@@ -1697,11 +1688,11 @@ function _scanHit(str){
     // so it takes the camera over and joins.
     const ev=EVENT_HASH_RE.exec(s);
     if(ev){
-        _scanOk='EVENT'; _scanOkAt=simNow;
+        _scanOk='EVENT';
         scanStop(); Snd.sfxPlay('achievement',cfg.music); spawnConfetti();
         // Where BACK goes is decided HERE, at the screen the camera was opened
-        // from -- ADD FRIEND and JOIN TOURNAMENT both return to MULTIPLAYER, and
-        // leaving it standing from a previous visit sent people somewhere else.
+        // from -- ADD FRIEND and JOIN TOURNAMENT both return to MULTIPLAYER; a value
+        // left standing from a previous visit would send people somewhere else.
         _eventBack='multiplayer';
         setTimeout(()=>{ _entryLeave('eventPage'); eventJoin(ev[1]); },1400);
         return;
@@ -1714,7 +1705,7 @@ function _scanHit(str){
     // with something the submit would only bounce.
     if(code.length!==_entryMax()||code.split('').some(c=>_entryChars().indexOf(c)<0)) return;
     nameStr=code; nameCursorPos=code.length;
-    _scanOk=mode==='friend'?fmtFriendId(m[1]):code; _scanOkAt=simNow;   // show the lock on-screen first...
+    _scanOk=mode==='friend'?fmtFriendId(m[1]):code;   // show the lock on-screen first...
     scanStop(); Snd.sfxPlay('achievement',cfg.music); spawnConfetti();   // celebrate like an achievement
     setTimeout(()=>{ if(_scanFor()===mode) _submitName(); },1400);   // ...then submit
 }
@@ -1948,9 +1939,7 @@ let _splashHandledUp = false;
 function _splashResumeFF(){                 // gesture DOWN: unlock + fast-forward, do NOT exit yet
     if(phase !== 'splash') return;
     Snd.audioResume();
-    // Anchor the fast-forward base ONCE: key auto-repeat re-fires this dozens of times a
-    // second, and re-anchoring every time jerks the coin drop.
-    if(!_splashFast && !_splashExiting){ _splashFast = true; _splashFastStart = simNow; _splashFastBase = (simNow - phaseAt) / 1000; }
+    splashFastStart();
 }
 function _splashCommit(){                    // gesture UP: leave splash ONLY once the resume completes
     if(phase !== 'splash' || _splashHandledUp) return;

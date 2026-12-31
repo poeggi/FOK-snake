@@ -3,7 +3,7 @@
 # lockstep sweeps -- plus the sw.js integrity check. Pure Node: no package.json,
 # no installs, no build. Runs on every push and PR so a broken commit is caught
 # even though main auto-deploys to GitHub Pages. The local pre-commit hook runs
-# only the fast tier (bash test/checks.sh) for speed; CI is the full gate.
+# only the fast tier (bash test/checks.sh) for speed; CI runs the full tier.
 #
 # The tier is about a thousand core-seconds of pure simulation, and a runner has four
 # cores, so one machine cannot get near a minute however well it packs. The work is

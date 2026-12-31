@@ -5,7 +5,7 @@
 //      down again on the next death instead of staying hot until somebody finishes it.
 //      Never on level 1; long-run rate stays ~10% whatever the spawn was.
 //   B) FRAGILE barricades are crushable in a duel exactly as in single player: a duel
-//      snake that ran into a fragile bar used to DIE; it must break through. Solid bars
+//      snake that runs into a fragile bar breaks through. Solid bars
 //      stay lethal. A paired unit breaks as one.
 // Section D covers the windswept-item steal: who loses what on a near miss, where it lands,
 // who ends up wearing it, and that every bit of that rides the lockstep state.
@@ -311,9 +311,8 @@ const driver = `
 
     // ---- E) a frontal is MUTUAL whatever the step phase the two snakes met in ----
     // Boosting, or simply being spawned a tick out of phase, means the two do not step on
-    // the same ticks. The head-on rule used to need both of them due at once, so an odd-gap
-    // frontal was judged on the mover alone: it ran into a snake that was standing still by
-    // accident of phase, died on its own, and the other drove off intact.
+    // the same ticks. A rule that needs both of them due at once judges an odd-gap
+    // frontal on the mover alone: it dies on its own and the other drives off intact.
     const RIGHT={x:1,y:0}, LEFT={x:-1,y:0}, DOWN={x:0,y:1};
     const lay=(x,y,d)=>{ const s=[]; for(let k=0;k<3;k++) s.push({x:(x-d.x*k+COLS)%COLS, y:(y-d.y*k+ROWS)%ROWS}); return s; };
     const stage=(a,b,prot)=>{
@@ -384,7 +383,7 @@ const driver = `
     R.steps.push('a crossing head, a clipped body and a protected spawn are still not head-ons');
 
     // ---- F) the collectibles single player has, running in a duel ----
-    // Gouranga and the time crystal used to be classic-only. They are ONE implementation now
+    // Gouranga and the time crystal are ONE implementation
     // (_gourangaMaybe / _spawnExtras / _takePickups / _gourangaTake), so what is asserted here
     // is that the duel really reaches them and that the shared state they leave behind is the
     // state the duel agreement carries.

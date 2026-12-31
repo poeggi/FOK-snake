@@ -483,17 +483,43 @@ runTest('SMOKE-UI', `
     // right from the cell the head stands on. In a head-on both heads stopped one cell short
     // of the cell they both tried to enter, which drew them a whole clear block apart under
     // a message saying they had collided.
+    // A list longer than its screen: every row drawn stays above the status band, the armed
+    // row is among them, and BACK is still reachable. 20 rows against a window of 7 to 9.
+    {
+        const oMI=menuItem, oFr=localStorage.getItem(FRIENDS_KEY), oList=_netFr.list, oSel=_netFr.sel, oLb=_netLb.sel, oMem=_evMem, oMsel=_evMemSel;
+        let seen=[];
+        menuItem=function(t,y,sel){ seen.push({t:t,y:y,sel:!!sel}); return oMI.apply(this,arguments); };
+        const ids=[]; for(let i=0;i<20;i++) ids.push(('0000000'+(0xa0+i).toString(16)).slice(-8));
+        const fits=(what, draw, setSel, n)=>{
+            for(const s of [0, 12, n-1, n]){
+                seen=[]; setSel(s); draw();
+                const rows=seen.filter(r=>r.t!=='BACK');
+                const low=rows.reduce((m,r)=>Math.max(m,r.y),0);
+                if(low + FONT.MENU/2 > STATUS_Y) throw what+': a row at y='+low+' runs into the status band (cursor '+s+')';
+                if(seen.filter(r=>r.sel).length!==1) throw what+': the armed row is not on screen (cursor '+s+')';
+            }
+        };
+        try {
+            localStorage.setItem(FRIENDS_KEY, JSON.stringify(ids)); _netFr.list=null;
+            fits('FRIENDS', drawFriends, s=>{ _netFr.sel=s; }, _netFrRows().length);
+            fits('the lobby', drawDuelLobby, s=>{ _netLb.sel=s+1; }, ids.length);
+            _evMem=ids.map(id=>({ id:id, name:'M'+id.slice(-2), state:'member' }));
+            fits('MEMBERS', drawEventMembers, s=>{ _evMemSel=s; }, eventMemberRows().length);
+        } finally {
+            menuItem=oMI; _netFr.list=oList; _netFr.sel=oSel; _netLb.sel=oLb; _evMem=oMem; _evMemSel=oMsel;
+            if(oFr==null) localStorage.removeItem(FRIENDS_KEY); else localStorage.setItem(FRIENDS_KEY, oFr);
+        }
+        log('long lists scroll with the cursor: FRIENDS, the lobby, MEMBERS');
+    }
     {
         const oSimple=_simpleGfx, oMotion=_reduceMotion;
         _simpleGfx=()=>false; _reduceMotion=()=>false;
-        // Where drawSnakeG puts the head's FRONT FACE: the cell, the jolt's draw offset, and
-        // the squash (j[2] narrows the head about its centre, so half of it comes off the
-        // face). The faces are what the eye reads as against or apart; a squashed head
-        // whose centre stayed put would show a gap that is not a gap.
+        // Where drawSnakeG puts the head's FRONT FACE: the cell plus the jolt's draw offset.
+        // The faces are what the eye reads as against or apart.
         const headFace=(p,cx,now,dir)=>{
-            const j=_crashJolt(p,now), o=j?j(0):[0,0,0,0], sw=CS-2;
-            const x=cx*CS+1+o[0], gw=o[2];
-            return dir>0 ? x+sw+gw/2 : x-gw/2;
+            const j=_crashJolt(p,now), o=j?j(0):[0,0], sw=CS-2;
+            const x=cx*CS+1+o[0];
+            return dir>0 ? x+sw : x;
         };
         // The sim leaves the two heads where they met FROM, and where that is depends on the
         // step phase: an even gap meets in a shared cell and leaves an empty one between them,

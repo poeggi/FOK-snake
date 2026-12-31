@@ -40,7 +40,7 @@ const HOOKS = (id) => `
   // anchor can only ESTIMATE, so it carries a per-client frozen offset error (__clkE0, ms) and a
   // relative crystal drift (__clkDr, fraction of true time). netPts()=Date.now()+ofs, so this is
   // the one place clock-sync error enters both pts-delta and the tick target. Both terms default
-  // to 0 (perfect sync == the old behaviour), so every legacy scenario below is unchanged.
+  // to 0 (perfect sync).
   globalThis.__NET_BASE = 1784500000000;
   globalThis.__now = 0; globalThis.__clkE0 = 0; globalThis.__clkDr = 0;
   performance.now = ()=> __now;
@@ -143,8 +143,8 @@ function run(name, secs, prof){
     // PEER carries the whole relative error: a frozen anchor offset e0 (ms, from anchor()) plus a
     // crystal drift dr (fraction of true time). __clkInstall re-bases BOTH sims to tick 0 on a SHARED
     // start origin -- exactly what adopting the host's start_pts does -- which is ALSO what makes
-    // netTickTarget live here: the legacy 45000/3000 origins trip its bad-origin guard, so the clock
-    // is inert for GROUPs 1-4 and their numbers are unchanged. Twin control: clock:{drift:0}, asym 0.
+    // netTickTarget live here: the 45000/3000 origins of GROUPs 1-4 trip its bad-origin guard, so
+    // the clock is inert there. Twin control: clock:{drift:0}, asym 0.
     const CK = prof.clock || null;
     const e0 = CK ? anchor(prof, rnd) : 0;
     const dr = CK ? (CK.drift || 0) * 1e-6 : 0;

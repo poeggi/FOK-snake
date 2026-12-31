@@ -18,8 +18,8 @@ const ok = (c, m) => { steps.push((c ? 'ok  ' : 'ERR ') + m); if(!c) throw new E
 
 // ---- PART 1: the invariant, at the source. Boot one client into a duel (netPts defined), read the
 // timeline and the wall clock, jump the wall by 500ms, and read both again with monotonic time held
-// still. The wall must move; the timeline must NOT. On the pre-fix Date.now-anchored netPts, the
-// timeline would jump the full 500ms with it -- so this line alone fails the instant the fix reverts.
+// still. The wall must move; the timeline must NOT. A Date.now-anchored netPts
+// jumps the full 500ms with it, so this line alone fails on one.
 {
     const C = mk('aaaaaaaa', 0x1234, 'host');
     C.__now = 1000;                                   // hold monotonic time fixed across the step
@@ -36,7 +36,7 @@ const ok = (c, m) => { steps.push((c ? 'ok  ' : 'ERR ') + m); if(!c) throw new E
 // steady wall, the PERTURBED run drives the joiner's Date.now 3% fast (30000ppm, ~60x any crystal)
 // AND steps it +600ms at 12s (an NTP correction / foreground jump). Both are Date.now-only changes,
 // so the timeline must be untouched: the rollback tallies must come out BYTE-IDENTICAL, and the
-// perturbed run must converge with no divergence, no self-jump, no desync. On the pre-fix code the
+// perturbed run must converge with no divergence, no self-jump, no desync. On a Date.now timeline the
 // +600ms step alone jumps the joiner's tick target ~36 ticks and detonates a rollback storm / DESYNC.
 // A lossy wire (5%) so the baseline actually rolls back -- redelivered-late inputs land in the past
 // and re-sim. The drop pattern is a pure function of the seeded wire rng (identical in both runs),

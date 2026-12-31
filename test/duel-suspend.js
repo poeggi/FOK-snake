@@ -26,13 +26,13 @@ const SEEDS = [0x51E0D000, 0x9E3779B1, 0xDEADBEEF].map(x => x >>> 0);
 // the recoverable band (peak silence < RB_PERSIST_KILL_MS), so a clean system MUST re-converge.
 // The band has one contract, not a per-duration one: the longest freeze in it is the binding case.
 const MS = [3000];
-const WHO = ['A', 'B'];   // A = the HOST froze (was 30/30 dead), B = the JOINER froze (was fragile)
+const WHO = ['A', 'B'];   // A = the HOST froze, B = the JOINER froze
 // PINNED repair-eats-input seeds: with these, the catch-up burst's trailing 'rs' (parked, then
-// drained by netTickPre) -- or a later hash/'st' repair -- used to land on exactly the tick the
-// pass had just fed an input for. The repair rebuilt the world from the ring (replay reaches only
-// simTick; the pending tick's records are not part of any replay), so the just-fed record was
-// dropped from the world while staying in BOTH logs: identical logs, silently split worlds, and
-// every later repair re-opened the split the same way until the 4s desync deadline ended the
+// drained by netTickPre) -- or a later hash/'st' repair -- lands on exactly the tick the
+// pass has just fed an input for. A repair there rebuilds the world from the ring (replay reaches
+// only simTick; the pending tick's records are not part of any replay), so the just-fed record
+// drops out of the world while staying in BOTH logs: identical logs, silently split worlds, and
+// every later repair re-opens the split the same way until the 4s desync deadline ends the
 // match. Guarded by netTickPre's order contract: every repair runs BEFORE the tick's log-feed.
 const PINNED = [
     { who:'B', ms:2500, seed:0xcb7ca15d >>> 0 },

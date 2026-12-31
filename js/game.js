@@ -47,7 +47,7 @@ let multiSel = 0;   // MULTIPLAYER submenu selection -- an index into multiRows(
 // when we are not -- which is also how a removed member finds out. Hard-coded indices in the
 // draw and the input would drift apart the first time that row appeared, so both read this.
 function multiRows(){
-    const tt = _ttMenuOk();
+    const tt = netTourneyOk();   // greyed until a hello has answered: a tournament call ahead of the id's first hello is refused
     // What changed on the friends list since you last looked: a dot on the row, and
     // the one-line reason in the band while the row is armed.
     const fresh = netFriendsNew();
@@ -83,7 +83,7 @@ try {
     if(fm) {
         addFriend(fm[1]);
         const standalone = (navigator.standalone === true) ||
-            (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+            matchMedia('(display-mode: standalone)').matches;
         const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
             (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
         if(ios && !standalone) _inviteFid = fm[1];
@@ -97,10 +97,10 @@ try {
     const tm = /^#tourney=([A-Za-z0-9]{4,12})$/.exec(location.hash);
     if(tm) _tourneyLink = tm[1].toUpperCase();
 } catch(e) {}
-// Arrived via an EVENT link -- the printed poster QR (16-char key) or the live pass QR a
-// member is holding up (6 chars). PARKED like a tournament code and for the same reason:
+// Arrived via an EVENT link -- the printed poster QR or the live pass QR a member is
+// holding up, 11 characters either way. PARKED like a tournament code and for the same reason:
 // the join is a request, and the boot has no network and no screen for the answer yet.
-// eventEnter() spends it. The two lengths are the two codes and the client never has to
+// eventEnter() spends it. The client never has to
 // know which it scanned -- the server tells them apart and both go out as `code`.
 let _eventLink = null;
 try {
@@ -130,7 +130,9 @@ let _splashExiting = false, _splashExitAt = 0;
 const SPLASH_HOLD_S = 0.5;
 const SPLASH_DARK_S = 1.0;   // the cycle's dark lead: no coin, no blink, nothing moves until here
 function splashClock(now){ return Math.max(0, (now - phaseAt) / 1000 - SPLASH_HOLD_S); }
-function splashFastStart(){ _splashFast = true; _splashFastStart = simNow; _splashFastBase = splashClock(simNow); }
+function splashFastStart(){
+    if(_splashFast || _splashExiting) return;   // anchored ONCE: a key repeat or a second press must not jerk the coin
+    _splashFast = true; _splashFastStart = simNow; _splashFastBase = splashClock(simNow); }
 function updateSplashExit() {
     if(phase === 'splash' && _splashExiting && simNow - _splashExitAt >= T(30)) {
         _splashExiting = false;
@@ -396,7 +398,7 @@ function _canvasInfo(){
         wrap:{ clientWidth:wrap.clientWidth, clientHeight:wrap.clientHeight, top:Math.round(wr.top) },
         cssVars:{ uiScale:cv('--ui-scale'), stageW:cv('--stage-w') },
         fontScale:FONT,
-        standalone: !!(navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)),
+        standalone: !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches),
         launchTrace: _layoutTrace.slice()
     };
 }
@@ -502,8 +504,8 @@ function _updateDbgSnapBtn(){
 // tool whose entire job is to not perturb what it measures. The numbers it shows
 // (rtt, anchor, rollbacks) move far slower than a frame anyway.
 const NET_DBG_MS = 250;
-// Four corner debug docks (DEBUG LEVEL 2+): TL=network, TR=timing, BL=graphics,
-// BR=sim/game status. Each corner only rewrites when its own text changes, so a
+// Four corner debug docks (DEBUG LEVEL 2+): TL=network, TR=timing, BL=sim/game status,
+// BR=graphics. Each corner only rewrites when its own text changes, so a
 // static quadrant costs no reflow. netDebugQuad() supplies net/timing/sim; the
 // graphics quadrant is built here from the cached layout + the live FPS box.
 let _netDbgAt = 0, _dbgCorner = null, _dbgTxt = { tl:'', tr:'', bl:'', br:'' }, _dbgShown = false;
@@ -521,7 +523,7 @@ function _loopMsStats(){
 function _mkDbgCorner(cls){ const el = document.createElement('div'); el.className = 'debug-overlay ' + cls; document.body.appendChild(el); return el; }
 function _gfxDbgText(){
     const L = _layoutDbg;
-    const vLine   = 'v' + _swVersion + ' dbg' + (cfg.debug||0) + ' dpr' + (window.devicePixelRatio||1) + ' [' + (L.mode||'?') + ']';
+    const vLine   = _swVersion + ' dbg' + (cfg.debug||0) + ' dpr' + (window.devicePixelRatio||1) + ' [' + (L.mode||'?') + ']';
     const usedLine= 'used ' + Math.round(L.wW||0) + 'x' + Math.round(L.wH||0) + ' m' + (L.m||0) + ' s' + (L.scale||0).toFixed(2);
     const fpsLine = (fpsEl && fpsEl.textContent) || '-- FPS';
     const more = [
@@ -735,6 +737,8 @@ let _boxOpenAt = 0, _boxReward = null;
 // consumed for the run once claimed. _boxList() appends it only while available.
 let _adminAvail = false, _adminConsumed = false;
 function _boxList(){ return (_adminAvail && !_adminConsumed) ? BOXES.concat([ADMIN_BOX]) : BOXES; }
+// The rows of the shop tab on show.
+function _shopList(){ return shopPage===BOX_PAGE ? _boxList() : shopPage===GEAR_PAGE ? _gearList() : SHOP_ITEMS.filter(it=>(it.page||0)===shopPage); }
 // Enter the shop: count the open, decide whether the ADMIN box is up this visit, and
 // jump straight to it (boxes tab, selected) when it is so the grand prize is unmissable.
 function _enterShop(){
@@ -822,48 +826,27 @@ const _btnPause = document.getElementById('btn-pause');
 const _btnStart = document.getElementById('btn-start');
 const _btnEsc   = document.getElementById('btn-esc');
 const _CTRL_ELS = { esc:_btnEsc, pause:_btnPause, ok:document.getElementById('btn-ok'), start:_btnStart, dpad:document.getElementById('dpad-c') };
-// Which on-screen controls are LIVE per phase; every control NOT listed is dimmed. One
+// Which on-screen controls are LIVE per phase; every control NOT listed is dimmed; a
+// phase not listed takes _default. One
 // source of truth (mirrors the SCREENS render-policy table) -- read it like a matrix.
 //   esc = back/quit   pause = |I (space)   ok = A (enter)   start = quick-start   dpad
 const CONTROLS = {
     splash:       ['ok','start'],
     menu:         ['ok','start','dpad'],
-    settings:     ['esc','ok','dpad'],
-    scores:       ['esc','ok','dpad'],
-    achievements: ['esc','ok','dpad'],
-    news:         ['esc','ok','dpad'],
     credits:      ['esc','pause','ok','dpad'],
     shop:         ['esc','pause','ok','dpad'],
     nameEntry:    ['esc','pause','ok','start','dpad'],
     playing:      ['esc','pause','ok','dpad'],
     paused:       ['esc','pause','ok','dpad'],
-    multiplayer:     ['esc','ok','dpad'],
-    duelMenu:       ['esc','ok','dpad'],
-    friends:      ['esc','ok','dpad'],
-    duelLobby:        ['esc','ok','dpad'],
-    myId:     ['esc','ok','dpad'],
     tourneyCode:  ['esc','ok'],
-    duelInvite:       ['esc','ok','dpad'],
-    tourneySetup:    ['esc','ok','dpad'],
-    tourneyLobby:    ['esc','ok','dpad'],
-    tourneyBracket:  ['esc','ok','dpad'],
-    tourneyRound:    ['esc','ok','dpad'],
-    tourneyCeremony: ['esc','ok','dpad'],
-    tourneyPodium:   ['esc','ok','dpad'],
     tourneyQuit:     ['esc','ok','start','dpad'],
-    // A duel's local player gets exactly the same controls as a classic player:
-    // duel mirrors playing, duelPaused mirrors paused. The dpad was excluded back
-    // when a duel was always LOCAL (two players, one keyboard -- beginDuel() still
-    // gates that on _hasKeyboard). An ONLINE duel has one local player, so on a
-    // phone the dpad is the only steering there is, and .dim is pointer-events:none
-    // -- it was dead, not merely dim. (Online also dims 'pause': see _updateBtnDim.)
+    // A duel's local player gets the same controls as a classic player: duel mirrors
+    // playing, duelPaused mirrors paused. An ONLINE duel has one local player, so on a
+    // phone the dpad is the only steering there is (.dim is pointer-events:none).
+    // Online also dims 'pause': see _updateBtnDim.
     duelReady:    ['esc','pause','dpad'],
     duel:         ['esc','pause','ok','dpad'],
     duelPaused:   ['esc','pause','ok','dpad'],
-    duelOver:     ['esc','ok','dpad'],
-    dying:        ['esc','ok','dpad'],
-    levelReady:   ['esc','ok','dpad'],
-    levelDone:    ['esc','ok','dpad'],
     quitConfirm:  ['esc','ok','start','dpad'],
     resetConfirm: ['esc','ok','start','dpad'],
     _default:     ['esc','ok','dpad'],
@@ -890,8 +873,6 @@ function _updateBtnDim() {
     if(up) live = live.filter(id => id !== 'esc');
     for(const id in _CTRL_ELS){ const el=_CTRL_ELS[id]; if(el) el.classList.toggle('dim', live.indexOf(id)<0); }
 }
-
-// Advance the simulation by exactly one 60 Hz tick. Only caller: loop().
 
 let _lastDraw = 0, _uiDirty = true, _lastPhase = '';
 // Per-screen render policy in ONE place; loop() applies it generically (no per-screen
@@ -926,10 +907,10 @@ const SCREENS = {
     // waiting dots (_ttDots) and the bracket also counts the host's CONTINUE row down, so
     // those redraw every frame.
     tourneySetup:    { d:()=>drawTourneySetup(),    hud:false, freeze:true },
-    tourneyLobby:    { d:()=>drawTourneyLobby(),    hud:false, freeze:true, anim:()=> true },
-    tourneyBracket:  { d:()=>drawTourneyBracket(),  hud:false, freeze:true, anim:()=> true },
-    tourneyRound:    { d:()=>drawTourneyRound(),    hud:false, freeze:true, anim:()=> true },
-    tourneyCeremony: { d:()=>drawTourneyCeremony(), hud:false, freeze:true, anim:()=> true },
+    tourneyLobby:    { d:()=>drawTourneyLobby(),    hud:false },
+    tourneyBracket:  { d:()=>drawTourneyBracket(),  hud:false },
+    tourneyRound:    { d:()=>drawTourneyRound(),    hud:false },
+    tourneyCeremony: { d:()=>drawTourneyCeremony(), hud:false },
     tourneyPodium:   { d:()=>drawTourneyPodium(),   hud:false, freeze:true, anim:()=> fireworks.length > 0 },
     tourneyQuit:     { d:()=>drawTourneyQuit(),     hud:false, freeze:true },
     // The event page is a picture of the last answer: nothing on it moves until the
@@ -940,10 +921,10 @@ const SCREENS = {
     eventStats:      { d:()=>drawEventStats(),      hud:false, freeze:true, anim:()=> !!eventUi().msg && _msgNow()-eventUi().msgAt < 2600 },
     // The only event screen that animates on its own: the code on it expires while
     // you look at it, so the bar under it has to move whether anything arrives or not.
-    eventQr:         { d:()=>drawEventQr(),         hud:false, freeze:true, anim:()=> true },
+    eventQr:         { d:()=>drawEventQr(),         hud:false },
     // Left alone on a TV: it animates so a feed opening, a cursor moving or a
     // schedule flipping shows without anything having to arrive to wake it.
-    eventMonitor:    { d:()=>drawEventMonitor(),    hud:false, freeze:true, anim:()=> true },
+    eventMonitor:    { d:()=>drawEventMonitor(),    hud:false },
     eventConfirm:    { d:()=>drawEventConfirm(),    hud:false, freeze:true },
     duelReady:    { d:()=>drawDuelBoard(simNow), hud:true },
     duel:         { d:()=>drawDuelBoard(simNow), hud:true },
@@ -1467,7 +1448,6 @@ function applyWorkerFrame(){
         _pendingSnap = null; _pendingEvents.length = 0; return;
     }
     _unpackSnap(_pendingSnap);
-    const snapRef = _pendingSnap;
     const mainOwnsPhase = !inGame || phase==='quitConfirm';   // menus + quit overlay: main keeps its phase
     const keep = phase, snapPhase = _pendingSnap.phase;
     simApply(_pendingSnap); _pendingSnap = null;
@@ -1511,12 +1491,11 @@ function checkWorkerStall(now){
 }
 _initWorker();
 
-if(document.fonts && document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(() => requestAnimationFrame(loop));
-else requestAnimationFrame(loop);
+document.fonts.ready.then(() => requestAnimationFrame(loop));
 
 // Align SND button and FPS to the actual canvas top/bottom edges in landscape.
 // CSS can't know where the canvas ends up when it's width-constrained, so JS measures it.
-const _lsq = window.matchMedia ? window.matchMedia('(pointer: coarse) and (orientation: landscape)') : { matches:false };   // guard like _pmq below: matchMedia is absent on some old TV engines
+const _lsq = matchMedia('(pointer: coarse) and (orientation: landscape)');
 function syncLandscapePanels() {
     const si = document.getElementById('side-info');
     const fe = document.getElementById('fps-el');
@@ -1539,11 +1518,11 @@ function syncLandscapePanels() {
 // width. A ResizeObserver on #wrap (the input, not the canvas = our output) re-runs it; a
 // last-width guard stops the font->reflow->resize feedback from looping.
 const CANVAS_MAX_H = 1600;   // cap canvas height (= 4x native 400) so huge screens keep a margin
-const _pmq = window.matchMedia ? window.matchMedia('(pointer: coarse) and (orientation: portrait)') : { matches:false };
+const _pmq = matchMedia('(pointer: coarse) and (orientation: portrait)');
 let _lastCw = -1, _layoutDbg = {};
 const _layoutT0 = performance.now();
 // The LAUNCH TRACE: every reading layout() and the viewport events see in the first passes,
-// kept for EXPORT CANVAS INFO (DEBUGGING settings), so a launch that comes up at the wrong
+// kept for EXPORT DEBUG INFO (DEBUGGING settings), so a launch that comes up at the wrong
 // size on a device can be read afterwards instead of guessed at. LAYOUT_TRACE_MAX entries,
 // then it stops recording.
 const LAYOUT_TRACE_MAX = 24;
@@ -1556,7 +1535,7 @@ function _layoutNote(what, extra){
                 win: [window.innerWidth, window.innerHeight],
                 vv: vv ? [Math.round(vv.width), Math.round(vv.height), vv.scale] : null,
                 so: (typeof screen !== 'undefined' && screen.orientation && screen.orientation.type) || null,
-                mq: (window.matchMedia ? window.matchMedia('(orientation: landscape)').matches : null),
+                mq: matchMedia('(orientation: landscape)').matches,
                 lsq: _lsq.matches, dpr: window.devicePixelRatio };
     if(extra) Object.assign(e, extra);
     _layoutTrace.push(e);
@@ -1683,40 +1662,32 @@ if(window.ResizeObserver) {
         document.getElementById('topbar'), document.getElementById('gamepad')].forEach(el => { if(el) ro.observe(el); });
 }
 requestAnimationFrame(_reflow);
-if(document.fonts && document.fonts.ready && document.fonts.ready.then) document.fonts.ready.then(_reflow);
+document.fonts.ready.then(_reflow);
 
 // The version of the CODE that is actually running -- stamped into APP_VERSION (assets.js)
 // by the pre-commit hook alongside sw.js, so the display names the bundle this page was
 // served from, whatever worker is active (a hard reload bypasses the worker and runs newer
-// code than the active cache name says). Cache name kept only as a fallback.
-let _swVersion = (typeof APP_VERSION === 'string' && APP_VERSION) ? APP_VERSION : '?';
-if(_swVersion === '?' && 'caches' in window) {
-    caches.keys().then(keys => {
-        const k = keys.find(k => k.startsWith('snake-'));
-        if(k) _swVersion = k.replace('snake-', '');
-    }).catch(() => {});
-}
+// code than the active cache name says).
+let _swVersion = APP_VERSION;
 
 // The registration itself, and the first update check, are js/sw-update.js's -- the first
 // script on the page, so the check leaves before the rest of the bundle is parsed. This is
 // what happens AFTER: the periodic checks, and the reload that puts a new worker on screen.
 if('serviceWorker' in navigator && _swReg) {
     const wasControlled = !!navigator.serviceWorker.controller;
-    // Update checks: once per minute, plus immediately on regaining focus when
-    // the last check is over a minute old -- but ONLY on screens where the
-    // resulting auto-reload (controllerchange below) cannot kill anything:
-    // never during a run, a name entry, or an online lobby/handshake.
-    const _updSafe = new Set(['splash']);   // update checks (and their auto-reload) happen ONLY on the splash
+    // Update checks: once per minute, plus on regaining focus when the last check is over a
+    // minute old, and ONLY on the splash: the auto-reload (controllerchange below) must not
+    // kill a run, a name entry or a lobby.
     let _lastUpd = Date.now();
     const _updCheck = (reg) => {
         if(Date.now() - _lastUpd < 60000) return;
-        if(!navigator.onLine || inGame || !_updSafe.has(phase)) return;
+        if(!navigator.onLine || phase !== 'splash') return;
         _lastUpd = Date.now();
         reg.update().catch(() => {});
     };
     _swReg.then(reg => {
         if(!reg) return;
-        if(typeof setInterval === 'function') setInterval(() => _updCheck(reg), 60000);
+        setInterval(() => _updCheck(reg), 60000);
         document.addEventListener('visibilitychange', () => { if(!document.hidden) _updCheck(reg); });
     }).catch(() => {});
     let _reloading = false;
@@ -1725,7 +1696,7 @@ if('serviceWorker' in navigator && _swReg) {
         // Only auto-reload from the splash, so a late-activating worker can't yank the player
         // out of a menu or run. Off-splash the update applies on the next cold start, where
         // the new worker already controls the page from its first byte.
-        if(!_updSafe.has(phase) || inGame) return;
+        if(phase !== 'splash') return;
         // On iOS navigator.onLine reads true on a captive/dead-uplink wifi, so a worker that
         // re-activates each load could reload the splash forever. sessionStorage (cleared on a
         // real cold start) rate-limits the auto-reload without blocking a genuine update.

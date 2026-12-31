@@ -32,9 +32,11 @@ runTest('SMOKE-INPUT', `
     if(scoresTab!==1) throw 'scores tab did not switch';
     press('x'); if(phase!=='menu') throw 'scores any-key did not exit to menu';
 
-    // quitConfirm: y confirms the selected option (default NO -> back to prevPhase).
+    // Y answers YES whatever the cursor is on (it opens on NO).
     prevPhase='playing'; phase='quitConfirm'; quitConfirmSel=1; press('y');
-    if(phase!=='playing') throw 'quitConfirm y did not act on the NO selection';
+    if(phase!=='menu') throw 'Y on the quit dialog must quit with the cursor on NO, landed on '+phase;
+    phase='duelOver'; quitConfirmSel=1; press('y');
+    if(phase==='duelOver'||quitConfirmSel!==0) throw 'Y on PLAY AGAIN must answer YES with the cursor on NO';
 
     // Name entry: type via text(), delete via Escape alias, submit via Enter.
     phase='nameEntry'; nameStr=''; nameCursorPos=0; nameCharIdx=0; score=1234; level=3;

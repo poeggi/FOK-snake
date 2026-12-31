@@ -1,15 +1,13 @@
 // Tournament PACING smoke (docs/API.md "tourney", "after_ms", Pacing; contract 4.4): what
 // a client is allowed to have in flight at the one moment it is busiest -- the millisecond a
-// match is dealt. The server measured the old behaviour on a live 3-client tournament: ONE
-// client had three requests open, tournament.php and start.php left in the SAME millisecond,
-// and both waited 128ms for a worker while the pool mean over that window was 2.5ms. The
-// host was idle; the client was queueing behind itself.
+// match is dealt. Unpaced, ONE client has three requests open at that moment:
+// tournament.php and start.php leave in the SAME millisecond and both wait for a worker on
+// an idle host. The client queues behind itself.
 //
 // Three rules come out of that, and every one of them fails SILENTLY -- the match still
 // starts, it just starts late, and nothing on the client says why:
 //   * ONE EVENT, ONE CALL. A roles sheet carries the whole match, so it IS a state read and
-//     nothing may ask the server to repeat it -- least of all the housekeeping tick, which
-//     used to ask at exactly that millisecond.
+//     nothing may ask the server to repeat it -- least of all the housekeeping tick.
 //   * after_ms is this seat's slice of the server's tourney_after_ms, and it applies to the
 //     CALL, not to the render: the screen goes up now, the request the sheet provokes waits.
 //   * every tournament round trip asks for the paced lane, so the deal burst is one request

@@ -49,13 +49,13 @@ only). CSP does not cover WebRTC; never set Chrome's `webrtc` directive.
   and rewrites sw.js (AUTO-MANAGED header, `// version` comment, `const
   CACHE`, `const ASSETS` = path -> first 12 hex of the STAGED blob id, from
   `git ls-files -s` js/css/json/svg/woff2/woff/ttf minus sw.js and
-  ^(test/|.github/|deprecated/), './' = index.html), and stages both.
+  ^(test/|.github/|docs/|deprecated/), './' = index.html), and stages both.
   test/check-sw.js verifies the three stamps agree and every id matches.
 - NEVER hand-edit sw.js or any version string. An asset is in ASSETS only
   if tracked/staged.
 - Version `snake-vMAJOR.MINOR.PATCH`: MAJOR.MINOR from the latest `v[0-9]*`
   tag; PATCH auto-increments and resets to 0 when MAJOR.MINOR changes vs
-  sw.js. The game reads its version at runtime from the cache key.
+  sw.js. The game reads its version from APP_VERSION.
   APP_VERSION carries a leading `v` on the wire.
 - Bump MINOR: annotated tag `vX.Y.0` -> commit (hook resets PATCH) ->
   `git tag -f vX.Y.0 HEAD` -> push branch + tag. Squash into X.Y.0: restore

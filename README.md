@@ -74,7 +74,7 @@ name entry to open the keyboard.
 - Shop with four pages: two of buyable cosmetics -- necktie, sunglasses, cylinder
   hat, monocle, bow tie (page 1); shoes, moustache, halo, wizard hat, royal crown,
   and the invisible gown that shimmers only while you outscore the record (page 2),
-  plus a repeatable DONATE -- then MY GEAR, everything you have won, and MYSTERY
+  plus a repeatable DONATE -- then BOX GEAR, everything you have won, and MYSTERY
   BOX
 - Mystery boxes: four tiers (COMMON, RARE, EPIC, LEGENDARY) that roll FOKoins or a
   cosmetic by rarity. Box-only gear shares the wear slots with the bought kind, so a
@@ -128,9 +128,8 @@ name entry to open the keyboard.
   the bracket from pair to pair. It never plays, is never seated and takes no
   tournament seat, so a match being watched still seats its full eight. Nothing
   on it is ever pressed. One event offers one screen; a member holding it keeps
-  it by asking and gives it up by stopping. NOTE: a player with MAKE DUELS
-  PRIVATE on refuses the monitor's feed, so the screen follows that match on the
-  bracket without the board
+  it by asking and gives it up by stopping. MAKE DUELS PRIVATE does not
+  shut it out: every player feeds the monitor
 - Friend system: 32-bit player ID, friend-link QR code (SHOW MY ID) and an
   in-app camera QR scanner with a dependency-free decoder (ADD FRIEND)
 - Three deep links, each also readable by the in-app scanner from any screen:
@@ -181,7 +180,6 @@ This client is built against **API 5**. A server on a newer major closes the
 online half until the game updates. Single-player is unaffected either way.
 The engine runs on a deterministic fixed-timestep 60 Hz tick clock, which is
 what makes prediction netcode and replay-validated scores possible.
-(docs/multiplayer-server-prompt.md is the historical design brief.)
 
 ## Setup (GitHub Pages)
 

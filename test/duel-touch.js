@@ -2,17 +2,16 @@
 // same-direction steer records -- one held gesture in one direction is one intent, and must
 // author no more than the dpad does for the same gesture. A genuine turn must still author.
 //
-// Field report that motivated this (iPhone client + PC, 1vs1 duel): travelling in ONE direction
-// and then pressing the SAME direction again --
-//   * via the on-screen DPAD  -> a clean 3 applies on the peer (1 steer + boost-start + boost-end)
-//   * via a free-touch SWIPE  -> USED TO give "multiple" live/rollback applies for that one gesture
+// One gesture, one authored record (iPhone client + PC, 1vs1 duel): travelling in ONE direction
+// and then pressing the SAME direction again gives a clean 3 applies on the peer (1 steer +
+// boost-start + boost-end), from the on-screen DPAD and from a free-touch SWIPE alike.
 // The swipe touchmove re-bases _swipeBase to the finger position after every commit
 // (js/input.js) and re-fires a steer every SWIPE_SAME (48px) of continued travel; the dpad
-// (`d!==dpadActive`) and keyboard (`e.repeat`) suppress the repeat, the swipe did not. So a slide
-// spanning many ticks authored one same-direction no-op per 48px -- each a wire record the peer
-// had to live-apply or roll back, for a snake that never turned.
+// (`d!==dpadActive`) and keyboard (`e.repeat`) suppress the repeat at the source, the swipe does
+// not. Ungated, a slide spanning many ticks authors one same-direction no-op per 48px, each a
+// wire record the peer has to live-apply or roll back for a snake that never turned.
 //
-// The fix is the intent-change gate in netLocalInput (js/duel-core.js): a dir is authored only
+// The gate is the intent-change check in netLocalInput (js/duel-core.js): a dir is authored only
 // when it is NOT provably a no-op -- provably-redundant means it equals BOTH our last authored dir
 // and our snake's current heading (so the sim would discard it on both clients). It is source-
 // agnostic (keyboard/dpad/swipe all funnel through netLocalInput) and, by also requiring the

@@ -31,16 +31,15 @@ function _drawHearts(cv, c2, n, color) {
         HEART_PX.forEach((row,ry)=>row.forEach((px,rx)=>{if(px)c2.fillRect(ox+rx*2,ry*2,2,2);}));
     }
 }
-// One HUD, two contents. Classic: LIVES / SCORE / GEMS / LEVEL. Duel: P1 hearts /
-// P2 hearts (replacing SCORE, per design) / P1 score / P2 score, hearts in each
-// player's snake colour. Cells keep their positions; only what they SHOW changes.
+// One HUD, two contents. Classic: LIVES / SCORE / GEMS / LEVEL. Duel: each player's hearts
+// on top (labelled with the name, in the snake's colour), the shared GEMS and LEVEL below.
+// Cells keep their positions; only what they SHOW changes.
 function updateHUD() {
     // Duel content only while a game/duel session is actually live: the main-thread `players`
     // MIRROR can linger after leaving a 1vs1 (the worker may be paused and never post a clearing
     // frame), and a stale mirror must not paint duel names onto the menu HUD.
     const mode = (players && inGame) ? 'duel' : 'classic';
-    // duelSideName already caps at MAX_NAME (not 10: a full-length name was losing its tail)
-    // and falls back to PLAYER n only where there is genuinely no name to print.
+    // duelSideName caps at MAX_NAME and falls back to PLAYER n only where there is no name to print.
     const la = mode==='duel' ? (duelSideName(0)+' ') : 'LIVES ';
     const lb = mode==='duel' ? (duelSideName(1)+' ') : 'SCORE ';
     if(_hudCache.mode!==mode || _hudCache.la!==la || _hudCache.lb!==lb){
@@ -425,14 +424,14 @@ function _crashJolt(p, now){
             // whole clear block apart under a message saying they had collided. Lean the head
             // half the gap into that shared cell so the two meet on its edge.
             const push = e.into==='headon' ? e.lean : 0;
-            return [ e.ax*push, e.ay*push, 0, 0 ];
+            return [ e.ax*push, e.ay*push ];
         }
-        if(i>=len) return [0,0,0,0];
+        if(i>=len) return [0,0];
         const o = advance(i, pileTo(i));           // pileTo first: it is what fills dmp[i]
         const d = dirs[i];
         const fade = Math.max(0, 1-Math.max(0, i-sweep)/3);   // the zigzag stops where the front stopped
         const kick = amp*CS*(i%2?1:-1)*k(i)*fade*dmp[i];
-        return [ o[0]+d.y*kick, o[1]-d.x*kick, 0, 0 ];
+        return [ o[0]+d.y*kick, o[1]-d.x*kick ];
     };
 }
 // The struck block is SHOVED along the impact, whole and undeformed, and stays shoved for
@@ -510,7 +509,7 @@ function _drawCrashFx(now){
         const segs = e.p<0 ? snake : (players && players[e.p] ? players[e.p].snake : null);
         if(!segs || segs.length===0) return true;   // no snake to anchor on yet: keep the wreck queued
         const j = _crashJolt(e.p, now);
-        const o = j ? j(0) : [0,0,0,0];
+        const o = j ? j(0) : [0,0];
         const hx = segs[0].x*CS+CS/2+o[0], hy = segs[0].y*CS+CS/2+o[1];
         if(e.into==='bar') _crashShove(e);
         _crashChips(e, age);
@@ -669,8 +668,7 @@ function _barConn(nx,ny,eff){
     if(!n) return false;
     return (_barAllFragile?true:n.fragile)===eff;
 }
-function drawBar(b, c=ctx, asFragile=b.fragile) {
-    const eff=asFragile;
+function drawBar(b, c=ctx, eff=b.fragile) {
     const cL=_barConn(b.x-1,b.y,eff), cR=_barConn(b.x+1,b.y,eff);
     const cU=_barConn(b.x,b.y-1,eff), cD=_barConn(b.x,b.y+1,eff);
     const x=b.x*CS+(cL?0:1), y=b.y*CS+(cU?0:1);
@@ -705,10 +703,10 @@ function renderBarsOffscreen() {
 }
 
 // SIMPLE graphics mode (cfg.gfxMode 0): in-game items render as STATIC elements -- no spin,
-// no scale-pulse, no colour cycling. STANDARD (1, default) and FABULOUS (2, not built) animate.
+// no scale-pulse, no colour cycling. STANDARD (1, default) animates.
 function _simpleGfx(){ return cfg.gfxMode === 0; }
 // REDUCE MOTION (accessibility): suppress non-essential animated impulses -- the near-miss
-// screen-shake today, other decorative motion as it is added. Orthogonal to SIMPLE gfx (that
+// screen-shake and other decorative motion. Orthogonal to SIMPLE gfx (that
 // stills item spin/pulse); this one is about vestibular comfort. Seeded from the OS
 // prefers-reduced-motion the first time, then user-overridable in SETTINGS > GRAPHICS.
 function _reduceMotion(){ return !!cfg.reduceMotion; }
@@ -771,20 +769,6 @@ function drawGem(g,now) {
         ctx.fillStyle='rgba(255,255,255,0.52)';
         ctx.beginPath(); ctx.moveTo(0,-r); ctx.lineTo(r*0.65,0); ctx.lineTo(0,0); ctx.closePath(); ctx.fill();
         ctx.restore();
-    } else if(g.gouranga) {
-        // Gouranga gem: orange diamond
-        const r=(CS/2-2)*(1+0.12*Math.sin(t*5));
-        ctx.save(); ctx.translate(cx,cy); ctx.rotate(t*2);
-        if(!cfg.disableGlow){
-            const grd=ctx.createRadialGradient(0,0,0,0,0,r*2.2);
-            grd.addColorStop(0,'rgba(255,140,0,0.25)'); grd.addColorStop(1,'rgba(255,140,0,0)');
-            ctx.fillStyle=grd; ctx.beginPath(); ctx.arc(0,0,r*2.2,0,Math.PI*2); ctx.fill();
-        }
-        ctx.shadowColor='#ff8800'; ctx.shadowBlur=14;
-        const fg=ctx.createLinearGradient(0,-r,0,r);
-        fg.addColorStop(0,'#ffee88'); fg.addColorStop(0.35,'#ff8800'); fg.addColorStop(1,'#cc4400');
-        ctx.beginPath(); ctx.moveTo(0,-r); ctx.lineTo(r*0.65,0); ctx.lineTo(0,r); ctx.lineTo(-r*0.65,0); ctx.closePath();
-        ctx.fillStyle=fg; ctx.fill(); ctx.restore();
     } else {
         // Normal gem: cyan diamond
         const r=(CS/2-2)*(1+0.12*Math.sin(t*5));
@@ -988,10 +972,8 @@ function drawAccessoryWizard(hx, hy) {
 
 // Perf: pre-build the segment rounded-rects once (filled translated each frame)
 // instead of rebuilding an 8-curve path per segment, and cache body colours so the
-// per-segment hsl() strings aren't reallocated every frame. Zero visual change;
-// falls back to rr() if Path2D is unavailable.
+// per-segment hsl() strings aren't reallocated every frame.
 const _mkSegPath = r => {
-    if(typeof Path2D === 'undefined') return null;
     const p = new Path2D(), w = CS-2, h = CS-2;
     p.moveTo(r,0); p.lineTo(w-r,0); p.quadraticCurveTo(w,0,w,r);
     p.lineTo(w,h-r); p.quadraticCurveTo(w,h,w-r,h);
@@ -1123,24 +1105,19 @@ function drawSnakeG(segs, sdir, squeue, colorIdx, si, flash, shimmer, jolt, pi) 
         if(i>0){
             // Body: no shadow to set/reset -- just colour + fill.
             ctx.fillStyle=flash?`hsl(0,55%,${Math.round(41*(0.5+0.5*(1-i/Math.max(len,1))))+8}%)`:cols[i];
-            if(_segPathBody){ ctx.translate(x,y); ctx.fill(_segPathBody); ctx.translate(-x,-y); }
-            else { rr(x,y,sw,sh,3); ctx.fill(); }
+            ctx.translate(x,y); ctx.fill(_segPathBody); ctx.translate(-x,-y);
             return;
         }
         // Head (glow set + reset only here, once per frame).
         // _powerMode is a property of the ROUND, not of one snake: in a duel the pellet
         // arms both players (both crush bars, both can bite), so both wear the Pac head.
-        // The old segs===snake test only ever matched the single-player global, so a
-        // powered duel showed no power at all.
         if(_powerMode && !flash){
             drawPacHead(x, y, squeue.length>0?squeue[0]:sdir);
             return;
         }
-        const gw=j?j[2]:0, gh=j?j[3]:0;   // squashed flat against whatever it hit
         ctx.fillStyle=flash?'#bb2222':sc.head;
         if(!flash){ctx.shadowColor=sc.head;ctx.shadowBlur=10;}
-        if(_segPathHead && !gw && !gh){ ctx.translate(x,y); ctx.fill(_segPathHead); ctx.translate(-x,-y); }
-        else { rr(x-gw/2,y-gh/2,sw+gw,sh+gh,5); ctx.fill(); }
+        ctx.translate(x,y); ctx.fill(_segPathHead); ctx.translate(-x,-y);
         if(!flash){
             ctx.shadowBlur=0;
             const eyeDir=squeue.length>0?squeue[0]:sdir;
@@ -1221,7 +1198,7 @@ function drawScoreHead(cx, cy, colorIdx, si) {
     // Eyes fixed facing right (dir irrelevant in scores screen)
     ctx.fillStyle = '#001500';
     ctx.fillRect(13, 2, 3, 3); ctx.fillRect(13, 16, 3, 3);
-    // Accessories (back-to-front; shades/monocle inlined to avoid global dir dependency)
+    // Accessories, back to front; the eye pieces are inlined for the fixed right-facing head
     if(si) {
         if(si.goldchain)drawAccessoryGoldchain(0, 0);
         if(si.bow)     drawAccessoryBow(0, 0);
@@ -1233,6 +1210,7 @@ function drawScoreHead(cx, cy, colorIdx, si) {
             ctx.strokeStyle='rgba(255,40,40,0.85)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(14.5,ey);ctx.lineTo(25,ey);ctx.stroke();}); ctx.restore(); }
         if(si.monocle) { ctx.strokeStyle='#ccc'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(14.5,3.5,3.5,0,Math.PI*2); ctx.stroke(); }
         if(si.eyepatch){ ctx.fillStyle='#0a0a0a'; ctx.beginPath(); ctx.ellipse(14.5,3.5,3.4,3,0,0,Math.PI*2); ctx.fill(); }
+        if(si.moustache)drawAccessoryMoustache(0, 0, {x:1,y:0});
         if(si.propeller)drawAccessoryPropeller(0, 0);
         if(si.wizard)   drawAccessoryWizard(0, 0);
         if(si.cylinder) drawAccessoryCylinder(0, 0);

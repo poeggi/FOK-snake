@@ -1040,8 +1040,8 @@ function _evMonFollow(){
     // hangs off the feeder directly and has no primary to fall back on, so a re-ask --
     // the feed was refused, lost, or never answered -- goes to the OTHER player: a
     // lockstep player holds both input streams and can serve the same timeline.
-    const players = (roles.players || []).map(String);
-    const feeder = _evMonTry % 2 === 0 ? String(roles.feeder || players[0] || '') : String(players[1] || players[0] || '');
+    const seats = (roles.players || []).map(String);
+    const feeder = _evMonTry % 2 === 0 ? String(roles.feeder || seats[0] || '') : String(seats[1] || seats[0] || '');
     _evMonTry++;
     if(/^[0-9a-f]{8}$/.test(feeder)) specWatch(feeder, String(t.tid || ''), nid);
 }

@@ -104,7 +104,6 @@ const SPEC_HOOKS = `
   globalThis.__specInit = ()=>{ _netSync = { ofs:0, rtt:1, at:Date.now() }; simTick = 0; simNow = 0; };
   globalThis.__watch    = (peer, tid, nid)=> specWatch(peer, tid, nid);
   globalThis.__grant    = (ids)=> specGrant(ids);
-  globalThis.__node     = (tid, nid)=> specNode(tid, nid);
   globalThis.__specOn   = ()=> netSpectating();
   // What the node is, read off the state: a watcher by its depth, a player that took the
   // backup feed by the generation it bumped.
@@ -114,19 +113,11 @@ const SPEC_HOOKS = `
   globalThis.__specHops = ()=> _spHops;
   globalThis.__specGen  = ()=> _spGen | 0;
   globalThis.__specSrc  = ()=> _spSrc || '';
-  globalThis.__specAge  = ()=> netSpecFeedAge();
   globalThis.__askN     = ()=> _spAsk.length;
   globalThis.__outN     = ()=> _spOut.length;
   globalThis.__inN      = ()=> _spIn.length;
   globalThis.__subN     = ()=> _spIn.filter(l => l.sub).length;
   globalThis.__specStop = ()=> specStop('X');
-  globalThis.__standDown= ()=> specStandDown();
-  globalThis.__ctxHops  = ()=> _spCtx ? (_spCtx.hops|0) : 0;
-  globalThis.__names    = ()=> netPlayerNames();
-  globalThis.__wsLists  = ()=> JSON.stringify(_duelWsLists(false));
-  globalThis.__startPts = ()=> _netSess ? _netSess.startPts : null;
-  globalThis.__hearts   = ()=> _netSess ? _netSess.hearts : null;
-  globalThis.__target   = ()=> netTickTarget();
   // The reconnect ladder, called the way the visibility handler and the live check call it.
   // RTCPeerConnection is absent here and _netReconnect refuses without one, so a stand-in
   // is present for the length of the call -- enough for the guards INSIDE to be what decides.
@@ -164,7 +155,6 @@ const S_ID = ['cccccccc', 'dddddddd', 'eeeeeeee', 'abababab', 'cdcdcdcd'];
 //   opts.secs        simulated seconds (default 14)
 //   opts.wire        duel wire { base, jit, loss, asym }  (duel-driver's model)
 //   opts.specWire    spectator-channel wire (default: the duel wire, lossless)
-//   opts.sigMs       one-way signal delay, standing in for the long poll (default 120)
 //   opts.watchers    [{ at, from }]  -- one entry per watcher, in S_ID order; `from` is
 //                    a client NAME ('A' | 'S1' | ...): who to ask for a feed
 //   opts.kill        [{ at, who }]   -- cut every spectator link of that client
@@ -184,7 +174,7 @@ function runSpec(opts){
     const seed = (opts.seed >>> 0) || 0xD0E1;
     const W = opts.wire || { base:20, jit:6 };
     const SW = opts.specWire || { base:W.base, jit:W.jit };
-    const SIG = opts.sigMs == null ? 120 : opts.sigMs;
+    const SIG = 120;   // one-way signal delay, standing in for the long poll
     const dir = opts.director || autopilot;
     const dirB = opts.dirB || dir;
     resetPilot();               // a run is reproducible on its own, not on what ran before it
@@ -213,7 +203,7 @@ function runSpec(opts){
     // run it had before, down to the packet.
     let calm = false;
 
-    let rndS = (opts.rndSeed || 0x51ED) >>> 0;
+    let rndS = 0x51ED;
     const rnd = () => (rndS = (rndS * 1103515245 + 12345) >>> 0) / 4294967296;
 
     // ---- clients ----
@@ -330,7 +320,7 @@ function runSpec(opts){
 
     // ---- divergence: every spectator against the players, at a settled past tick ----
     const SNAP = cl.A.c.__rbSnap();
-    const LAG = opts.settleLag || cl.A.c.__rbDepth();
+    const LAG = cl.A.c.__rbDepth();
     let firstDiverge = null;
     // The two PLAYERS get the same from/to/clean bookkeeping a spectator gets, and for the
     // same reason. While the wire is dark both sides run on prediction, so a blackout leaves

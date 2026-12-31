@@ -6,9 +6,9 @@
 
 # Run the FAST tier of the code checks before bumping the version, so an obviously
 # broken commit is caught locally without the multi-minute duel sweeps. CI runs the
-# FULL tier (bash test/checks.sh --full) on every push and gates the auto-deploy, so
+# FULL tier (bash test/checks.sh --full) on every push, so
 # the heavy regression coverage is not lost -- just kept off the commit hot path.
-# Skipped only if node is unavailable locally -- CI still enforces everything.
+# Skipped only if node is unavailable locally -- CI still runs everything.
 if [ -f test/checks.sh ]; then
     if command -v node >/dev/null 2>&1; then
         if ! bash test/checks.sh; then
@@ -60,13 +60,13 @@ if [ -f js/assets.js ]; then
     git add js/assets.js
 fi
 
-# Build ASSETS from the tracked runtime files (exclude sw.js, the test/CI dirs and deprecated/,
+# Build ASSETS from the tracked runtime files (exclude sw.js, the test/CI dirs, docs/ and deprecated/,
 # code kept for reference that the game never loads): path -> the
 # first 12 hex of the STAGED blob id. The service worker copies an asset whose id is unchanged
 # from the previous version's cache and downloads only what really differs. './' is index.html.
 ASSETS="'./': '$(git ls-files -s -- index.html | awk '{print substr($2,1,12)}')'"
 ASSETS="$ASSETS$(git ls-files -s | awk -F'\t' -v q="'" \
-    '$2 ~ /\.(js|css|json|svg|woff2|woff|ttf)$/ && $2 != "sw.js" && $2 !~ /^(test|\.github|deprecated)\// { split($1, m, " "); printf ", %s./%s%s: %s%s%s", q, $2, q, q, substr(m[2], 1, 12), q }')"
+    '$2 ~ /\.(js|css|json|svg|woff2|woff|ttf)$/ && $2 != "sw.js" && $2 !~ /^(test|\.github|deprecated|docs)\// { split($1, m, " "); printf ", %s./%s%s: %s%s%s", q, $2, q, q, substr(m[2], 1, 12), q }')"
 
 # Enforce auto-managed header on line 1
 sed -i "1s|.*|// AUTO-MANAGED: version, CACHE and ASSETS are updated by the pre-commit hook -- do not edit manually|" "$SW"

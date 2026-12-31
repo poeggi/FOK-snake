@@ -118,8 +118,6 @@ const HOOKS = (id) => `
   globalThis.__burstPing  = ()=> _netBurstPing(_netSess);      // fire one stamped burst datagram
   globalThis.__burstTheta = ()=>{ const t = _netBurstTheta(_netSess); return t ? _netBurstResidual(_netSess, t.o) : null; };  // the shared-clock residual this side's samples settle on (ms), or null if unusable
   globalThis.__burstApply = (th)=> _netBurstApply(_netSess, th);   // nudge our clock half the residual toward the midpoint; returns applied ms. Optional th = an explicitly shipped residual (production: the go's bth); omitted, the local own-sample fallback derives it
-  globalThis.__bsFwd      = ()=> _netSess ? _netSess.bsFwd : Infinity;   // my measured min raw forward-delta
-  globalThis.__bsRev      = ()=> _netSess ? _netSess.bsRev : Infinity;   // the peer's min raw forward-delta (piggybacked)
   globalThis.__hostBurst  = (then)=> _netBurstThenStart(_netSess, then); // host side of a boundary: full burst engine (retries, low-pass, -R/2 apply) -> then(residual|null)
   globalThis.__tick1   = ()=>{ netTickPre(); update(); netTickPost(); };   // exactly ONE engine tick, real path
   // The PRESENTATION half of a tick, which the RAF loop owns in the browser (game.js): dispatch
@@ -171,7 +169,7 @@ const HOOKS = (id) => `
     s.epoch = epoch|0; s.seed = seed>>>0; s.lvlPending = true;
     // A server-registered start drops the burst's low-pass memory (net-session.js
     // _netRequestStart): a rematch is a new match and its burst applies unmodified. The
-    // falsification knob keeps a memory instead, the pre-fix behaviour: the raw offset the
+    // falsification knob keeps a memory instead: the raw offset the
     // previous boundary would have measured (the driver seeds it from the two clock origins,
     // since a short first match may hold no boundary of its own), to prove the drop is what
     // holds a rematch after a raw-clock pause.
@@ -250,7 +248,6 @@ const HOOKS = (id) => `
   globalThis.__setBad  = (age)=>{ _rbBadSince = age > 0 ? Date.now() - age : 0; };   // force an unhealed-divergence age (ms), or 0 to heal, for the OUT OF SYNC banner test
   // Ring-snapshot hashes at a PAST tick: the settled-history equality test the continuous
   // detector uses. The ring is thinned to the RB_SNAP_EVERY grid, so pass a grid tk (__rbSnap).
-  globalThis.__ringTicks   = ()=> _rbRing.map(e=>e.tk);
   // REMEMBERED PER SNAPSHOT. The spectator divergence check runs once per simulated
   // MILLISECOND and rounds the tick down to the snapshot grid, so it asks for the hash
   // of the SAME ring entry ~50 times before the window moves on, for every client --
@@ -553,7 +550,7 @@ function runMatch(opts){
     if(opts.keepBsPrev){ A.__keepBsPrev = true; }                 // falsification control (see __rematchHost)
     const TICK = A.__TICK;
     const wire = { AB:[], BA:[] };
-    let rndS = (opts.rndSeed || 0x51ED) >>> 0;
+    let rndS = 0x51ED;
     const rnd = ()=> (rndS = (rndS * 1103515245 + 12345) >>> 0) / 4294967296;
     const CK = opts.clock || null;
     // Integer-lag catch-up (sim-worker._step:161-163): a real online-duel client closes gross
@@ -597,7 +594,7 @@ function runMatch(opts){
     // (e.g. 16) reads a tick still inside the rewrite window and false-positives when a lossy wire
     // redelivers an input dozens of ticks late (the same stale-read the product's own detector
     // avoids by freezing its 1Hz hash at RB_HASH_LAG). The product guarantees this tick is in-ring.
-    const DIVERGE_LAG = opts.settleLag || A.__rbDepth();
+    const DIVERGE_LAG = A.__rbDepth();
     const SNAP = A.__rbSnap();   // ring grid step: only multiples of this are reliably in-ring
     const checkDiverge = ()=>{
         const st = Math.min(A.__simTick(), B.__simTick()) - DIVERGE_LAG;
@@ -1069,4 +1066,4 @@ function runMatch(opts){
 }
 
 module.exports = { runInGame, HOOKS, mk, anchor, runMatch, autopilot, resetPilot, collider, jouster,
-                   torusDelta, NET_BASE };
+                   NET_BASE };

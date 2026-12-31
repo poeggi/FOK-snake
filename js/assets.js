@@ -4,7 +4,7 @@
 // AUTO-MANAGED by the pre-commit hook (mirrors sw.js CACHE). This is the version of the
 // CODE actually running -- read it, not the service-worker cache name, which lags behind
 // until the new worker installs and claims.
-const APP_VERSION = 'v5.0.3';
+const APP_VERSION = 'v5.0.4';
 const GAME_URL = 'https://poeggi.github.io/FOK-snake/';   // canonical deploy (friend links, QR)
 const COLS = 30, ROWS = 20, CS = 20;
 const CW = COLS * CS, CH = ROWS * CS;
@@ -340,7 +340,7 @@ const SHOP_ITEMS = [
 
 // ---------------- Mystery boxes ----------------
 // Every existing cosmetic (except the repeatable 'donate') gets a loot rarity. A few
-// box-exclusive cosmetics (art added in a later stage) round out the pool; the ADMIN
+// box-exclusive cosmetics round out the pool; the ADMIN
 // item is exclusive to the ADMIN box. All loot is cosmetic -- no gameplay advantage.
 const ITEM_RARITY = {
     necktie:'common', shades:'common', cylinder:'common',

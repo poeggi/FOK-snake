@@ -1,5 +1,6 @@
 // ============================================================================
-// qr.js -- minimal QR encoder for the friend-link (SETTINGS > USER). Fixed shape:
+// qr.js -- QR encoder and camera decoder for the game's links (MY ID, tournament
+// code, event pass). Fixed shape:
 // Version 3 (29x29 modules), byte mode, ECC level L (55 data + 15 ECC codewords,
 // max 53 text bytes -- the friend URL is ~51), mask pattern 0. No dependencies;
 // algorithms follow ISO/IEC 18004 (GF(256) poly 0x11D, format BCH 0x537^0x5412).

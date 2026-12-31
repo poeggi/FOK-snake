@@ -20,8 +20,8 @@
 # Arguments after the tier go straight to it, which is how the CI matrix asks for its
 # slice of the work: bash test/checks.sh --full --shard 2/5.
 #
-# CI runs --full on every push/PR, so the regression tier still gates the auto-deploy to
-# Pages. See test/README.md ("Test tiers") for which suites live where and why.
+# CI runs --full on every push/PR as a detector; Pages deploys on the same push regardless.
+# See test/README.md ("Test tiers") for which suites live where and why.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

@@ -7,52 +7,13 @@
 // TWO goldens, because the two modes are two separate timelines: the CLASSIC lane
 // runs startGame() and can never see a duel-only rule, so the DUEL lane hashes
 // exactly the RB_HASH_DUEL fields off _rbDuelSnap() -- the wire contract itself -- every tick
-// of three full matches. Anything that changes what two duel clients must agree on
+// of 8 scripted matches. Anything that changes what two duel clients must agree on
 // (a rule, a spawn roll, the rng draw count, the snapshot's own field set) moves it.
 const { runTest } = require('./harness');
 
 // Recorded from the first green run; update ONLY intentionally (a deliberate rule
 // change), never to paper over a refactor that shifted sim output.
-// Regolden history: 7f2ad170:216 -> cbe587a2:219 (dirQueue pop-then-judge at the cap,
-// a deliberate sim rule change: the newest intent revokes/replaces the queue tail)
-// -> bb02d65e:216 (DEATH_DUR 54 -> 84 ticks: the crash animation gets half a second
-// before the respawn, which shifts every tick after a death).
 const GOLDEN = 'bb02d65e:216';
-// Duel regolden history: b120bb92:22608 (first record, v2.7.2 -- taken AFTER the contested-heart
-// roll went 1.5% -> 5% per gem spawn and after startDuel began zeroing deathMsg,
-// powerPelletAt, _powerModeAt and _barMoveTick)
-// -> 49f0dfb3:22608 (still v2.7.2: the pilots now WEAR gear, so _ws stops being an empty
-// pair of lists and the steal is covered at last, and a crash hands a loose item back.
-// Both halves proven by falsification -- disabling the hand-back alone gives 1c664557)
-// -> c38ae1e0:31451 (a match-ending crash now takes the same DEATH_DUR beat as every other
-// death instead of calling the match on the crash tick, so the last kill lands 84 ticks
-// later; the pilots' input LCG runs on ACROSS matches, so every match after the first one
-// that ends is re-rolled -- hence a whole-lane move rather than 8x84 ticks).
-// -> 94a81a85:31451 (the board EDGE stopped being a place two snakes can pass: near-miss
-// adjacency and the loose item's landing cell no longer wrap, so a pass judged across an edge --
-// and every steal roll and rng draw behind it -- is gone from the lane)
-// -> 2a6bf65:31451 (contract 4.0: _ws carries a per-side {itemId: uid} map alongside the
-// worn lists, because a server item INSTANCE is what a steal moves. Hashed bytes only --
-// the tick count is untouched, and the pilots wear unregistered gear so every uid is '')
-// -> b9878561:31451 (a frontal is mutual whatever the STEP PHASE the two met in: a closing
-// move onto the other snake's head cell now kills both, where before only whichever of
-// them happened to be due that tick took the life. Hashed bytes only -- a mutual death
-// takes the same beat as a one-sided one, so the tick count does not move)
-// -> 20ea507b:31451 (an item that comes down INSIDE a snake is collected by that snake on
-// the landing tick. It used to sit there stranded -- a body cell is one a head only reaches
-// by dying -- for as long as the tail took to clear it: 18 such ticks in this lane, 0 now,
-// and removing the new branch alone gives b9878561 back byte for byte)
-// -> 3d357412:26042 (THE AUTHORING CLOCK: every input names the tick it executes on, SIM_LEAD
-// ticks out, in every mode alike -- js/sim.js simInputTick. A turn is authored AT its accrual
-// boundary, so one issued within the lead of that boundary now takes the NEXT step instead: the
-// pilots steer on marginally staler state and the lane resolves differently. The CLASSIC golden
-// above does not move, which is the proof that a turn is step-granular either way)
-// 8502daef:29923 -> 3d357412:26042 is SINGLE PLAYER'S COLLECTIBLES COMING TO THE DUEL: the
-// gouranga line and the time crystal run in a duel now, and the crystal, the warp it starts
-// and the line all joined RB_HASH_DUEL -- so the agreement itself is wider and the boards
-// differ from the first level that reaches one. The speed-tournament rule rides the same
-// change. The CLASSIC golden above deliberately did NOT move: the collectibles were
-// converged onto shared routines without disturbing single player's rng stream.
 const GOLDEN_DUEL = '3d357412:26042';
 
 const driver = `
