@@ -522,12 +522,12 @@ const Snd = (() => {
         if (_sfxGain) _sfxGain.gain.value = 0.5 * vol * _duckF;
     }
 
-    // Build graph and prime pipeline at load. AC is suspended; prewarm oscillators
-    // fire the moment the AC first resumes from a user gesture.
+    // Build graph and prime pipeline at load. AC is suspended; it resumes on the first
+    // user gesture.
     audioInit();
 
     return {
-        audioInit, audioResume, audioSuspend,
+        audioResume, audioSuspend,
         musicPlay, musicStop, musicFadeOut, duck, musicMute, musicUnmute, musicSetVolume, musicTick,
         setMusicSeekProvider: (fn) => { _seekProvider = fn; },
         sfxPlay, scrapeSet, sfxSetVolume, ctxTime, musicDriftMs,

@@ -32,7 +32,7 @@ full regression coverage still runs on every push:
                                  measures what one hello round trip costs there.
                                  The test ids are bound on the server like any player:
                                  their tokens live outside the repo in
-                                 ~/.fok-server-livetest.tok (test/live-tok.js), adopted
+                                 ~/.secrets/fok-server-livetest.tok (test/live-tok.js), adopted
                                  from what hello answers on the first run.
 
 RUN `--full` LOCALLY after any significant netcode or sim rework (and before a release).

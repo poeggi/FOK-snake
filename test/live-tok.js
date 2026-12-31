@@ -3,7 +3,7 @@
 // hello minted -- so the token lives OUTSIDE the repo, per environment, in the file the
 // server's own live harness keeps its cast in (one line per pair, no parser needed there):
 //
-//   ~/.fok-server-livetest.tok         <base-url> <id> <tok>      (FOK_LIVETEST_TOK overrides the path)
+//   ~/.secrets/fok-server-livetest.tok   <base-url> <id> <tok>      (FOK_LIVETEST_TOK overrides the path)
 //
 // Used two ways: required from a node harness (tokOf / adopt), or run from a shell one:
 //
@@ -17,7 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const FILE = process.env.FOK_LIVETEST_TOK || path.join(os.homedir(), '.fok-server-livetest.tok');
+const FILE = process.env.FOK_LIVETEST_TOK || path.join(os.homedir(), '.secrets', 'fok-server-livetest.tok');
 const TOK_RE = /^[0-9a-f]{16,64}$/i;
 
 function lines() {

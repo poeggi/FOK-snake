@@ -76,6 +76,6 @@ Do not shorten, reseed or relax.
 - Every virtual user is named `clnt-CI-<four hex>` from the id
   (`'clnt-CI-' + id.slice(0, 4)`, or `.slice(-4)` where that half differs).
   The marker goes in the NAME; ids stay what the protocol requires.
-- Tokens live in ~/.fok-server-livetest.tok via test/live-tok.js, never in
+- Tokens live in ~/.secrets/fok-server-livetest.tok via test/live-tok.js, never in
   the repo, never generated: what hello answers is adopted. The harnesses
   refuse a non-https base.

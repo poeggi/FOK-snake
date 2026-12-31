@@ -224,6 +224,14 @@ runTest('SMOKE-GAME', `
     } finally { netDuelLook = _realDuelLook; }
     log('hide remote cosmetics ok: the hidden slot loses its windswept gear too');
 
+    // Every screen outside play carries the menu music. The rest are neutral (the splash, a
+    // pause, a quit dialog over the game, READY) or play the game track.
+    {
+        const neutral=['splash','paused','duelPaused','quitConfirm','duelReady'];
+        const quiet=Object.keys(SCREENS).filter(ph=>_MENU_PHASES.indexOf(ph)<0 && _GAME_PHASES.indexOf(ph)<0 && neutral.indexOf(ph)<0);
+        if(quiet.length) throw 'the menu music stops on '+quiet.join(', ');
+    }
+
     // Side-by-side scrape: presentation only, so the whole rule lives here. Running the same
     // way one lane apart rubs (heads level OR one snake ahead, riding the other's body);
     // tailgating in the SAME lane and any other heading do not. It must keep sparking for as
