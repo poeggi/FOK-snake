@@ -170,6 +170,17 @@ try {
         eq(S.__cfg().mintQ.length, 0, 'and the queue is done');
     });
 
+    await check('a bought item survives a steal of the same item whose claim is refused', async () => {
+        S.__reset();
+        const c = S.__cfg();
+        S.itemGrant('crown', 'shop');                                // bought, its mint still queued
+        S.itemAdopt('crown', UID, 1);                                // then the peer's crown was picked up in a duel
+        S.__reply = (b) => (b.action === 'mint' ? S.__ok({ uid: UID2, seq: 0 }) : S.__ok({ items: [] }));
+        await S.__flush();
+        eq(S.__take().map(p => p.action).join(' '), 'mint', 'what was bought is registered whatever was won');
+        if (!c.shopItems.crown) throw new Error('the bought crown must stay');
+    });
+
     await check('a mint refused before the id is bound stays queued', async () => {
         S.__reset();
         S.itemGrant('crown', 'shop');

@@ -308,7 +308,8 @@ function _netRtcFailed(s){
     if(_netSess !== s || s.game) return;
     if(!s.rdOk){ _netSigLog('! no answer'); _netSessionEnd('NO RESPONSE'); return; }   // the host's offer was never answered: no path was tried
     // Read before the end below closes the pc: a closed one has no pairs left to report.
-    if(typeof s.pc.getStats === 'function') s.pc.getStats().then(st => { _netDbg.pairs = _netPairs(st); _netSigLog('pairs tried ' + _netDbg.pairs.length); }).catch(()=>{});
+    // An engine without the promise form throws here, and the attempt has to end all the same.
+    try{ s.pc.getStats().then(st => { _netDbg.pairs = _netPairs(st); _netSigLog('pairs tried ' + _netDbg.pairs.length); }).catch(()=>{}); }catch(e){}
     if(s.turn){   // relay-only never tried a direct path, so it says only what it tried
         _netSigLog('! no path (' + (s.relayOnly ? 'turn' : 'p2p + turn') + ')');
         _netSessionEnd(s.relayOnly ? 'NO PATH - TURN FAILED' : 'NO PATH - P2P AND TURN FAILED');

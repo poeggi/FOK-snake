@@ -39,7 +39,7 @@ const HOOKS = (myId) => `
     this.addIceCandidate = async (c)=>{ this._ice.push(c); };
     this.close = ()=>{};
     // getStats answers the selected pair __statsPair names (local type / remote type), or nothing.
-    this.getStats = async ()=>{
+    this.getStats = __statsThrow ? ()=>{ throw new TypeError('callback form only'); } : async ()=>{
       if(__statsRaw) return new Map(__statsRaw);   // a whole report, as entries
       const m = new Map();
       if(!__statsPair) return m;
@@ -51,6 +51,8 @@ const HOOKS = (myId) => `
   };
   globalThis.__statsPair = null;
   globalThis.__statsRaw = null;
+  globalThis.__statsThrow = false;
+  globalThis.__setStatsThrow = (v)=>{ __statsThrow = v; };
   globalThis.__setStatsRaw = (v)=>{ __statsRaw = v; };
   globalThis.__connArms = 0;
   { const o = _netConnArm; _netConnArm = (s)=>{ __connArms++; return o(s); }; }
@@ -464,6 +466,15 @@ try {
     await round(C, D);
     C.__rtcFail(); await flush();
     if(C.__state().msg !== 'NO RESPONSE') throw new Error('no path was tried, so none failed: ' + C.__state().msg);
+  });
+  await acheck('connect: a failed attempt ends on an engine whose getStats throws', async () => {
+    const A = mk(A_ID), B = mk(B_ID);
+    A.__setStatsThrow(true);
+    await round(A, B);
+    pump(A, B); await flush(); pump(B, A); await flush();
+    A.__rtcFail(); await flush();
+    if(A.__state().sess) throw new Error('the attempt must have ended: ' + A.__state().msg);
+    if(A.__state().msg !== 'NO PATH - P2P FAILED') throw new Error('and says why: ' + A.__state().msg);
   });
   await acheck('path: the transport names the pair in use, and every pair tried is on record', async () => {
     const A = mk(A_ID);

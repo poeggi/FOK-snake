@@ -509,8 +509,8 @@ async function _netRequestStart(s, reason){
     // The JOINER'S rematch ask is for its match identity only (the 'go' handler issues it):
     // tick 0 came on the go and the pair's clock is the burst's business, so its clock is not
     // nudged and its startPts not touched. It fails SOFT: the go starts the match either way,
-    // and an unattested rematch (no claims from this side, the server settles the peer's past
-    // its grace) beats a session ended over one refused request.
+    // and an unattested rematch (no claims from this side, and the server holds the peer's for
+    // want of a second start) beats a session ended over one refused request.
     const identityOnly = (reason === 'rematch' && s.role !== 'host');
     if(!_netOk()){ if(!identityOnly) _netSessionEnd('OFFLINE - CANNOT START'); return; }
     // The anchor is refreshed by AGE, not by the start: the pts below is computed at send

@@ -210,7 +210,6 @@ async function itemFlush(){
         const mq = _itemMintQ();
         while(mq.length){
             const m = mq[0];
-            if(itemUid(m.id)){ mq.shift(); saveCfg(); continue; }   // the list already names it (a mint whose answer was lost): a second mint is a second instance
             const r = await _netPostRes(ITEM_API, { action:'mint', id:getPlayerId(),
                                                     item_id:m.id, origin:m.origin }, NET_BG_IDLE);
             if(_itemSoft(r.status)){ _itemFail(); return; }   // incl. 429 over the hourly cap
@@ -317,7 +316,11 @@ async function itemSync(){
         legit[it.item_id] = 1;
         si[it.item_id] = true;
     }
-    for(const m of _itemMintQ()) legit[m.id] = 1;             // ours, just not registered yet
+    const mq = _itemMintQ();
+    for(let i = mq.length - 1; i >= 0; i--){
+        if(reg[mq[i].id]) mq.splice(i, 1);                     // listed: its mint landed and the answer was lost, a second one is a second instance
+        else legit[mq[i].id] = 1;                              // ours, just not registered yet
+    }
     for(const o of _itemCatalog()){
         if(!si[o.id] || legit[o.id]) continue;
         delete si[o.id]; delete wi[o.id];                      // never minted, or lost: not owned

@@ -1183,7 +1183,7 @@ function _swipeIsBrake(key){
     return !!(p&&d&&d.x===-p.x&&d.y===-p.y);
 }
 function _touchById(list,id){ for(let i=0;i<list.length;i++){ if(list[i].identifier===id) return list[i]; } return null; }
-function _swipeEnd(){ _swipeBase=null; _swipeFollow=null; _swipeId=null; _swipeLastDir=null; _swipeRefDir=null; _swipeLastMovePos=null; _menuHDir=null; _swipeResting=false; _swipeTurnAt=-Infinity; _swipeIntentDir=null; _dbgTouch=null; _dbgResting=false; }
+function _swipeEnd(){ _swipeBase=null; _swipeFollow=null; _swipeId=null; _swipeLastDir=null; _swipeRefDir=null; _swipeLastMovePos=null; _menuHDir=null; _swipeResting=false; _swipeTurnAt=-Infinity; _swipeIntentDir=null; _dbgTouch=null; }
 let _swipeBaseAt=0;      // when _swipeBase was last placed; the DEBUG L3 readout shows its age
 // DEBUG L3 readout state (drawTouchDebug in screens.js). The touch layer accumulates every sample
 // between two readout refreshes and the painter takes ONE snapshot per refresh, so the numbers
