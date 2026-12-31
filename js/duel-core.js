@@ -36,7 +36,7 @@
 // Max JSON we will put in one DataChannel message. 1280 is the IPv6 minimum MTU (and a
 // safe IPv4 floor); ~70B goes to IP+UDP+DTLS+SCTP headers, so the payload budget is
 // what is left. Worst case today: an 'in' with a full 8-record redundant log and the
-// 1Hz 'h' with its per-field hash array (~220B); smoke-net measures both against this
+// 1Hz 'h' with its per-field hash array; smoke-net measures both against this
 // budget. Declared HERE (not the net files):
 // both the transport and the core enforce it, and the sim worker loads only the core.
 const NET_PKT_MAX = 1200;
@@ -90,7 +90,6 @@ const RB_REDUNDANCY = 8;
 // sends at most RB_REDUNDANCY records (the version gate refuses cross-minor duels). The cap
 // exists to refuse the clearly-abusive: a hostile peer could pack tens of thousands into one
 // `l`, each an unbounded _rbLog append + a re-sim cost.
-const RB_RX_MAX = RB_REDUNDANCY;
 // Radio-warm keepalive cadence, in TICKS. The game's real send cadence in play is the
 // 16-tick input heartbeat (~267ms) plus sporadic turns -- sparse enough that an iOS WiFi
 // radio dozes between beats and pays ~150ms wake latency on the NEXT inbound packet
@@ -254,11 +253,6 @@ function _rbHashBoth(snap){
 // desync once a second. The +2 also gives the verdict its OWN tick phase (2 mod 64):
 // freeze (0), emit (1), judge (2) never stack.
 const RB_SETTLE = RB_HASH_LAG + 2;
-const RB_STATE_SETTLE = 0;   // STATE settle: NONE. The peer's snake is AUTHORITATIVE and does not
-                             // depend on our inputs settling, so apply it the moment its tick is in
-                             // the past (simTick >= tk) -- no wait. Applying immediately keeps the
-                             // correction in the seamless in-ring path; a future-stamped state (tk >
-                             // simTick) still parks here until we reach its tick.
 let _rbHashQ = [];           // [{tk, h}] peer hashes waiting for their tick to settle
 function _rbCheckHash(m){
     // The per-field hashes are positional (RB_HASH_DUEL order): clamp to the known
@@ -795,7 +789,7 @@ function _rbStateSettle(){
     const mine = netSpectating() ? -1 : netMyIndex();
     for(let i = _rbStateQ.length - 1; i >= 0; i--){
         const q = _rbStateQ[i];
-        if(simTick < q.tk + RB_STATE_SETTLE) continue;   // authoritative: apply almost immediately (not the hash wait)
+        if(simTick < q.tk) continue;   // authoritative, so no settle wait: applied the moment its tick is reached, which keeps it in the seamless in-ring path
         _rbStateQ.splice(i, 1);
         if(q.i === mine) continue;                       // never let the peer overwrite our own snake
         const e = _rbRingFind(q.tk);
@@ -849,7 +843,7 @@ function _rbStateSettle(){
 // always carries _mkDuelPlayer's field set in its order. Two shapes are NOT fixed and
 // are cloned by the flat one-level walker instead of a literal: bars (three construction
 // sites -- the _placeBars base {x,y,fragile}, its paired extension {x,y,paired,fragile},
-// the resync wire rebuild {x,y,fragile,paired} -- plus pairEnd/gd/gdUntil appended in
+// the resync wire rebuild in those same two orders -- plus pairEnd/gd/gdUntil appended in
 // play) and the gem ({x,y} from freeCell with tier/spawnAt appended, and it also crosses
 // the rs/st wire verbatim). KEEP IN SYNC with _rbDuelSnap / _mkDuelPlayer.
 function _rbCloneFlat(b){
@@ -987,9 +981,7 @@ function netTickPre(){
     // the anchor while startPts stays put SHIFTS THE WHOLE TIMELINE: the target jumps by
     // however far the clock moved, and if it jumps backwards simTick is suddenly ahead
     // of it and the loop stops ticking entirely -- the sim freezes for exactly that long.
-    // A device clock is seconds off (anchor -2318ms in the field), so this froze the game
-    // for ~10s at the start of a duel: no movement, no dpad, not even the exit button,
-    // because nothing was simulating at all.
+    // A device clock can be seconds off, and nothing simulates at all for that long.
     //
     // That is why the contract pairs them: "a fresh sync ALWAYS precedes a new start
     // PTS". A re-anchor is only safe together with a new start_pts, which re-bases the
@@ -1026,14 +1018,14 @@ function netTickPre(){
     // so no tick ever stacks more than TWO jobs. Every phase is a pure function of the shared
     // simTick. The FROZEN tick grid (0 mod 64) is the only one with a wire contract, and it is
     // exactly the grid the ring PINS -- on this side and on the peer's; the emit and judge
-    // phases are each side's local business, so old-patch peers lose nothing.
+    // phases are each side's local business.
     if((t & 63) === 17){
         for(const k of _rbLog.keys()) if(k < t - RB_DEPTH - 8) _rbLog.delete(k);
         for(const k of _rbHeads.keys()) if(k < t - RB_DEPTH - 8) _rbHeads.delete(k);
     }
     if((t & 63) === 1){
         // The 1Hz detector, keyed to the deterministic tick so both clients emit on the
-        // same tick. It ALWAYS carries the per-field hashes (~575B): a mismatch verdict
+        // same tick. It ALWAYS carries the per-field hashes: a mismatch verdict
         // lands with its diagnosis in hand and the targeted repair fires right there in
         // _rbHashSettle -- no request round trip, no repair cadence of its own. Fires on its
         // own cadence even when an input flush already went out this tick (they carry different data).
@@ -1163,9 +1155,9 @@ function _rbPeerSteppedSince(pi, tk){
 // a retransmit (the DataChannel is deliberately unreliable).
 function _netPeerInput(m, srcIdx){
     if(!netGameActive() || !inGame || !Array.isArray(m.l)) return;
-    // An honest peer sends at most RB_RX_MAX records; a hostile one could pack tens of
+    // An honest peer sends at most RB_REDUNDANCY records; a hostile one could pack tens of
     // thousands into one `l` (each an unbounded _rbLog append + a re-sim cost). Cap it.
-    if(m.l.length > RB_RX_MAX){ _rbDbg.drop++; return; }
+    if(m.l.length > RB_REDUNDANCY){ _rbDbg.drop++; return; }
     // Every packet -- including the idle keepalive -- carries the sender's own tick, so
     // read the offset HERE. Reading it per-record only updated while the peer was
     // actively steering, because a redundant record continues past it: the number then

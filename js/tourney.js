@@ -267,8 +267,7 @@ function _ttAdopt(o){
     if(o.state  != null) t.state  = String(o.state);
     if(o.stakes != null) t.stakes = !!o.stakes;
     // Unlike the start level, `speed` rides the LOBBY as well as the roles sheet, so a
-    // player can read it before joining. Absent reads as off: an unstated rule is not one
-    // to play by, and that is the shape a server that does not serve it has.
+    // player can read it before joining.
     if(o.speed != null) t.speed = !!o.speed;
     if(o.max    != null) t.max    = o.max | 0;
     if(o.round  != null) t.round  = o.round | 0;
@@ -278,10 +277,6 @@ function _ttAdopt(o){
     if(Array.isArray(o.schedule))  t.schedule  = o.schedule;
     if(Array.isArray(o.bracket))   t.bracket   = o.bracket;
     if(Array.isArray(o.standings)) t.standings = o.standings;
-    // A podium the reply KNOWS about. Never the other way round: an absent key is a reply
-    // that does not talk about podiums (every reply before the last one), and letting that
-    // clear a podium we already hold would take the result off the screen it just arrived on.
-    if(Array.isArray(o.podium)) t.podium = o.podium;
     // The board is DERIVED on every state read, so an absent key means "this reply does not
     // talk about breaks" (a lobby event) while an explicit null means "no break is open" --
     // and that null is the only thing that ever takes the board down without a roles sheet.
@@ -476,10 +471,10 @@ function _ttOnSignal(d){
             // The event IS the change. The node it names is settled in the picture we hold,
             // and the standings that ride with it (rows) are everything the bracket screen
             // draws: eight clients re-reading 5 KB each on every settle would be the fattest
-            // part of a tournament's one traffic peak. A result without rows is still a read.
+            // part of a tournament's one traffic peak.
             _ttNodeSettle(_tt.last);
-            if(Array.isArray(d.rows)){ _tt.standings = d.rows; _uiDirty = true; }
-            else _ttSync();
+            if(Array.isArray(d.rows)) _tt.standings = d.rows;
+            _uiDirty = true;
             break;
         case 'freeze':
             _tt.frozen = String(d.nid || '');
@@ -586,7 +581,7 @@ function _ttEngage(d){
         // deliver the sheet after the feeder's offer was answered and the session minted.
         // Dress that session here too: the go repairs hearts and stakes on its own, but only
         // a preset can refuse a wrong one.
-        if(typeof _netSess !== 'undefined' && _netSess) tourneyDressSession(_netSess);
+        if(_netSess) tourneyDressSession(_netSess);
         // players[0] is the feeder and the feeder is always the offerer, so the two sides
         // never both offer. This is the quick-match path verbatim -- an offer needs no
         // friendship, which is exactly why strangers can be drawn against each other.
@@ -643,7 +638,7 @@ function tourneyDressSession(s){
 function _ttReport(nid, outcome, score){
     if(!_tt) return;
     const body = { id:getPlayerId(), action:'result', tid:_tt.tid, nid, outcome, score };
-    const mid = (typeof _netSess !== 'undefined' && _netSess && _netSess.mid) || '';
+    const mid = (_netSess && _netSess.mid) || '';
     if(mid) body.mid = mid;
     _ttRep = { body, at:0, tries:0 };
     _ttArm();
@@ -675,10 +670,8 @@ function tourneyMatchOver(){
     if(_ttDone === _ttPlayNid) return;
     _ttDone = _ttPlayNid;
     const my = netMyIndex();
-    const ps = (typeof players !== 'undefined' && players) ? players : null;
-    const sc = ps ? [ps[my].score | 0, ps[1 - my].score | 0] : [0, 0];
-    const w  = (typeof duelWinner !== 'undefined') ? duelWinner : -1;
-    _ttReport(_ttPlayNid, w === 2 ? 'draw' : (w === my ? 'win' : 'loss'), sc);
+    const sc = players ? [players[my].score | 0, players[1 - my].score | 0] : [0, 0];
+    _ttReport(_ttPlayNid, duelWinner === 2 ? 'draw' : (duelWinner === my ? 'win' : 'loss'), sc);
 }
 // True while walking out would cost us the match: a node of ours is on the board and no
 // result has gone in for it yet. The quit dialog warns off this same predicate, so what the
@@ -694,8 +687,7 @@ function tourneyMatchLeft(){
     if(!tourneyMatchAtStake()) return;
     _ttDone = _ttPlayNid;
     const my = netMyIndex();
-    const ps = (typeof players !== 'undefined' && players) ? players : null;
-    _ttReport(_ttPlayNid, 'loss', ps ? [ps[my].score | 0, ps[1 - my].score | 0] : [0, 0]);
+    _ttReport(_ttPlayNid, 'loss', players ? [players[my].score | 0, players[1 - my].score | 0] : [0, 0]);
 }
 // net-spec.js calls these: a primary about to be backgrounded stands down, and a secondary
 // that lost every source asks for a new one. Both are role re-deals for the CURRENT node
@@ -793,7 +785,7 @@ function tourneyEnter(){
     if(_tt) _ttSync(); else _ttProbe();
     _uiDirty = true;
 }
-function tourneyLobbyList(){ return (typeof _netTourneys !== 'undefined' && _netTourneys) ? _netTourneys : []; }
+function tourneyLobbyList(){ return _netTourneys; }
 // A tournament we are in but not in front of. The announce list cannot carry it -- that only
 // ever names OPEN lobbies on this network, and by the time you have dropped out of one it is
 // usually running -- so the way back is asked for directly, by the id this device kept.
@@ -810,7 +802,7 @@ async function _ttProbe(){
     }
     const st = String(r.json.state || '');
     if(st === 'done' || st === 'abandoned'){ _ttHold(''); _ttBack = null; }
-    else { r.json.tid = r.json.tid || tid; _ttBack = r.json; }
+    else _ttBack = r.json;
     _uiDirty = true;
 }
 function tourneyRejoin(){
@@ -843,7 +835,6 @@ async function tourneyResume(tid){
     }
     const st = String(r.json.state || '');
     if(st === 'done' || st === 'abandoned'){ _ttHold(''); _ttMsg('TOURNAMENT IS OVER', true); return false; }
-    r.json.tid = r.json.tid || tid;
     _ttBack = null;
     _ttAdopt(r.json);
     _ttUi.sel = -1; _ttMsg('BACK IN');

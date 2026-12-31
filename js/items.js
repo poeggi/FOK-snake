@@ -121,6 +121,15 @@ function itemLose(id){
     for(let i = q.length - 1; i >= 0; i--) if(q[i].id === id) q.splice(i, 1);
 }
 
+// A new id owns nothing on the server, and neither backlog may be delivered under it.
+// The queues are emptied IN PLACE: a drain in flight holds the arrays.
+function itemsForget(){
+    for(const o of _itemCatalog()) delete cfg.shopItems[o.id];
+    cfg.wornItems = {}; cfg.itemReg = {};
+    _itemMintQ().length = 0; _itemClaimQ().length = 0;
+    saveCfg();
+}
+
 // ---- claims (the duel handover) -------------------------------------------
 // duel-core hands us a finished claim: it owns the tick, the digest and the two
 // attestation tags, because all three come from the lockstep state at a settled
@@ -146,11 +155,11 @@ function _itemOnline(){
     return _netOk();
 }
 // A status the server answers when it simply cannot take this body YET: no
-// connection at all, a load-shed 5xx, the hourly mint ceiling, or a server that
-// is not on contract 4 (no endpoint -> 404). Those keep the backlog and back
+// connection at all, a load-shed 5xx, the hourly mint ceiling, no endpoint (404),
+// or an id no hello has bound yet (401). Those keep the backlog and back
 // off. Anything else is a VERDICT on this exact body, and re-posting it forever
 // would change nothing.
-function _itemSoft(s){ return s === 0 || s === 404 || s === 405 || s === 408 || s === 429 || s >= 500; }
+function _itemSoft(s){ return s === 0 || s === 401 || s === 404 || s === 405 || s === 408 || s === 429 || s >= 500; }
 // The seq the server last told us this instance is at, or -1 if we do not hold
 // it. Used to repair a claim the server refused as `stale seq`.
 function _itemSeqOfUid(uid){
@@ -201,6 +210,7 @@ async function itemFlush(){
         const mq = _itemMintQ();
         while(mq.length){
             const m = mq[0];
+            if(itemUid(m.id)){ mq.shift(); saveCfg(); continue; }   // the seed registered it: a second mint is a second instance
             const r = await _netPostRes(ITEM_API, { action:'mint', id:getPlayerId(),
                                                     item_id:m.id, origin:m.origin }, NET_BG_IDLE);
             if(_itemSoft(r.status)){ _itemFail(); return; }   // incl. 429 over the hourly cap
@@ -300,8 +310,7 @@ async function itemSync(){
     const id = getPlayerId();
     if(!cfg.itemsSeeded){
         // ONE-TIME amnesty: register what this player already owned before the
-        // registry existed. The server prefers its own vault copy of the list
-        // where the player enrolled, and guards the whole thing with a
+        // registry existed. The server guards the whole thing with a
         // players.items_seeded flag, so a retry after a timeout cannot double-mint.
         const owned = _itemCatalog().filter(o => (cfg.shopItems || {})[o.id]).map(o => o.id);
         const r = await _netPostRes(ITEM_API, { action:'seed', id, items:owned }, NET_BG_IDLE);

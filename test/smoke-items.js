@@ -181,6 +181,25 @@ try {
         eq(S.__take().filter(p => p.action === 'seed').length, 0, 'the seed is one-time');
     });
 
+    await check('an item queued for its mint while the seed registers it is not minted twice', async () => {
+        S.__reset(0);
+        S.itemGrant('crown', 'shop');                                // bought before the first sync: owned AND queued
+        S.__unsync();
+        S.__reply = (b) => (b.action === 'mint' ? S.__ok({ uid: UID2, seq: 0 }) : S.__ok({ items: [{ uid: UID, item_id: 'crown', seq: 0 }] }));
+        await S.__flush();
+        eq(S.__take().map(p => p.action).join(' '), 'seed list', 'the seed registered it, so the queued mint is void');
+        eq(S.itemUid('crown'), UID, 'one instance');
+        eq(S.__cfg().mintQ.length, 0, 'and the queue is done');
+    });
+
+    await check('a mint refused before the id is bound stays queued', async () => {
+        S.__reset(1);
+        S.itemGrant('crown', 'shop');
+        S.__reply = () => S.__bad(401, 'bad token');
+        await S.__flush(); S.__take();
+        eq(S.__cfg().mintQ.length, 1, 'a 401 is no verdict on the item');
+    });
+
     await check('an instance the server never minted is removed locally', async () => {
         S.__reset(1);
         const c = S.__cfg();

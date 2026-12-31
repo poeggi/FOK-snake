@@ -502,7 +502,7 @@ runTest('SMOKE-NET', `
         const _dbg=netDebugInfo();
         if(_dbg.srvQueueMs!==51) throw 'the debug export must carry the server queue wait';
         if(typeof _dbg.iceSignals!=='number' || typeof _dbg.iceBatches!=='number') throw 'the debug export must count ice signals against ice batches';
-        if(!_dbg.pace || _dbg.pace.hold!==true || !_dbg.pace.roster) throw 'the debug export must carry the pace in force, got ' + JSON.stringify(_dbg.pace);
+        if(!_dbg.pace || _dbg.pace.hold!==true) throw 'the debug export must carry the pace in force, got ' + JSON.stringify(_dbg.pace);
         _netQ={ms:0,at:0};
         _netPace={hold:true};
         // An aborted hold is still parked on the server until its own deadline: after a
@@ -599,17 +599,12 @@ runTest('SMOKE-NET', `
         _netFlWant=true; poll('friends');
         if(!/[?&]fl=1(&|$)/.test(_u||'')) throw 'the roster ask must ride the poll, got ' + _u;
 
-        // The three stand-downs, each held back until the poll has actually served the answer
-        // once (feature-detected).
-        _posts=0; _netTtPoll=false; _netHelloBusy=false; _netPollTick=4; phase='tourneyLobby'; _netTick();
-        if(!_posts) throw 'with the announce unproven the 5 s hello must stand';
-        _posts=0; _netTtPoll=true; _netHelloBusy=false; _netPollTick=4; _netTick();
-        if(_posts) throw 'the tournament lobby must stop beating beside its poll once tl is served';
-        _posts=0; _netHelloBusy=false; _netFrPoll=true; _netFrHello=true; netFriendsEnter();
+        // What rides the poll is not asked for beside it.
+        _posts=0; _netHelloBusy=false; _netPollTick=4; phase='tourneyLobby'; _netTick();
+        if(_posts) throw 'the tournament lobby must not beat beside its poll';
+        _netFlWant=false; netFriendsEnter();
         if(_posts) throw 'the friends screen must ask on its poll, not beside it';
         if(!_netFlWant) throw 'the friends screen did not arm the roster ask';
-        _posts=0; _netHelloBusy=false; _netFrPoll=false; netFriendsEnter();
-        if(!_posts) throw 'with the roster unproven the old route must stand';
         _posts=0; _netHelloBusy=false; netMyIdEnter();
         if(_posts) throw 'MY ID arms auto-accept with aa on its own poll, not with a hello';
 
@@ -639,7 +634,7 @@ runTest('SMOKE-NET', `
 
         _netRead=_oGet49; _netPost=_oPost49; globalThis.fetch=_oFetch49;
         cfg.debug=_oDbg; _netDuelEnd=_oEnd; _netPollHoldEnd=_oHold; _netDbgSrv=_oSrv;
-        _netFlWant=false; _netTtPoll=false; _netFrPoll=false; _netPollBusy=false; phase='menu';
+        _netFlWant=false; _netPollBusy=false; phase='menu';
     }
     log('pacing ok: the poll is the beat -- the three requests beside it stood down');
 
@@ -804,37 +799,19 @@ runTest('SMOKE-NET', `
         if(!_netFr.list || _netFr.list.length!==1) throw 'the adopted roster must become the list the screen draws';
         if(netFriendName('00ff00dd')!=='ROS') throw 'adoption must learn the names the roster carries';
         if(!_netFrOk['00ff00dd']) throw 'an accepted friendship must be marked on adoption';
-        _netFrOkClear('00ff00dd'); _netFr.list=_oListG; _netFr.at=0;
+        _netFrOkClear('00ff00dd'); _netFr.list=_oListG;
         localStorage.removeItem('fok-snake-friends');
-        // ...and which route it was is a property of the SERVER, not of one response, so the
-        // field readout names it: a 4.4 without the re-release still pays for friend.php.
-        const _oFrHelloG=_netFrHello;
-        _netFrHello=true;
-        if(netDebugInfo().pace.roster!=='hello') throw 'a roster served on hello must read as such';
-        _netFrHello=false;
-        if(netDebugInfo().pace.roster!=='friend') throw 'without it the fallback route must be named';
-        // ...and the screen entry follows the same route: where the roster rides the
-        // heartbeat, entering asks for a heartbeat rather than a second request beside it.
+        // ...and the 1vs1 lobby: the roster rides the poll it holds (fl), the hello says the
+        // server is unreachable the moment the screen opens, and nothing else goes out.
         const _oRefG=_netFrRefresh, _oHelloG=_netHello, _oPh2=phase;
         let _refs=0, _hellos=0;
         _netFrRefresh=()=>{ _refs++; }; _netHello=()=>{ _hellos++; };
-        phase='friends';
-        _netFrHello=false; netFriendsEnter();
-        if(_refs!==1 || _hellos!==0) throw 'without the roster on hello the screen must read friend.php';
-        _netFrHello=true; _refs=0; _hellos=0; netFriendsEnter();
-        if(_hellos!==1 || _refs!==0) throw 'with the roster on hello the screen must ask for the heartbeat, not a second request';
-        // ...and the 1vs1 lobby takes the poll route: the roster rides the poll it holds
-        // (fl) once the poll has served it, friend.php until then. The hello stays either
-        // way -- it is what says the server is unreachable the moment the screen opens.
-        const _oFrPollL=_netFrPoll, _oAnchorL=_netAnchorRefresh, _oFetchL=globalThis.fetch, _oWantL=_netFlWant;
+        const _oAnchorL=_netAnchorRefresh, _oFetchL=globalThis.fetch, _oWantL=_netFlWant;
         globalThis.fetch=()=>({}); _netAnchorRefresh=async ()=>{};
-        _netFrPoll=false; _netFlWant=false; _refs=0; _hellos=0; phase='duelLobby'; netLobbyEnter();
-        if(_refs!==1 || _hellos!==1 || !_netFlWant) throw 'until the poll has served the roster, lobby entry reads friend.php beside the hello and asks the poll, got ' + _refs + '/' + _hellos + '/' + _netFlWant;
-        _netFrPoll=true; _netFlWant=false; _refs=0; _hellos=0; netLobbyEnter();
-        if(_refs!==0 || _hellos!==1 || !_netFlWant) throw 'with the roster on the poll, lobby entry sends the hello alone and asks the poll, got ' + _refs + '/' + _hellos + '/' + _netFlWant;
-        _netAnchorRefresh=_oAnchorL; globalThis.fetch=_oFetchL; _netFrPoll=_oFrPollL; _netFlWant=_oWantL;
+        _netFlWant=false; phase='duelLobby'; netLobbyEnter();
+        if(_refs!==0 || _hellos!==1 || !_netFlWant) throw 'lobby entry sends the hello alone and asks the poll for the roster, got ' + _refs + '/' + _hellos + '/' + _netFlWant;
+        _netAnchorRefresh=_oAnchorL; globalThis.fetch=_oFetchL; _netFlWant=_oWantL;
         _netFrRefresh=_oRefG; _netHello=_oHelloG; phase=_oPh2;
-        _netFrHello=_oFrHelloG;
         // (f) 'a duel is being set up' is ONE predicate, because three schedulers ask it: the
         // poll cadence, the item queue and the ICE batcher. They must all mean the same thing.
         const _oOfferG=_netHs.offerTo, _oSentHsG=_netHs.sent, _oAccG=_netHs.accepting, _oSessG=_netSess, _oSpecG=specHandshaking;
@@ -1132,6 +1109,14 @@ runTest('SMOKE-NET', `
     _spArm(); _spIn.push({peer:'00ff00aa', pc:null, dc:null, dead:false, sub:true, iceQ:[]});
     _spTick();
     if(_spT==null) throw 'housekeeping must not stop under a link that has not booted yet';
+    // A standby promoted because the feed CLOSED is the feed from here: the backup ask must
+    // reach the player who is not it.
+    { const lk=(p,sub)=>({peer:p, pc:{close(){}}, dc:{readyState:'open',bufferedAmount:0,send(){},close(){}}, dead:false, sub, iceQ:[], kind:'in'});
+      const oOn=_spOn;
+      _spIn=[lk('0000000a',true), lk('0000000b',false)]; _spSrc='0000000a'; _spOn=true;
+      _spFeedGone('0000000a');
+      if(_spSrc!=='0000000b') throw 'the promoted standby must be the source, got '+_spSrc;
+      _spOn=oOn; _spSrc=''; }
     _spIn.length=0; _spTick();
     if(_spT!=null) throw 'with nothing in flight at all the housekeeping must stop';
     delete window.setInterval; delete window.clearInterval;
@@ -1315,6 +1300,9 @@ runTest('SMOKE-NET', `
     if(Math.abs(_netDbg.lagAvg-40)>2) throw 'pts delta average wrong: '+_netDbg.lagAvg;
     if(Math.abs(_netDbg.lagMin-20)>2||Math.abs(_netDbg.lagMax-60)>2) throw 'pts delta min/max wrong';
     if(typeof netDebugInfo().peerPtsDeltaAvgMs!=='number') throw 'pts delta missing from the debug export';
+    for(const l of ['one','two','three','newest']) _netSigLog(l);
+    if(netDebugQuad().net.more.indexOf('newest')<0) throw 'the overlay must show the newest signal lines';
+    if(netDebugInfo().sigLog[0]!=='newest') throw 'the debug export must carry the signal log, newest first';
     // A new match is a new path: the old one must not pollute the average.
     _rbReset();
     if(_netDbg.lagN!==0 && _netLagN.length!==0) throw 'the window must reset with the match';
@@ -1481,10 +1469,10 @@ runTest('SMOKE-NET', `
     // A RESTORE re-asserts the player id, so markers recorded against the old identity must go
     // -- keeping them would suppress exactly the requests the restored save needs.
     // Through the REAL restore path, not the helper: the wiring is the thing that can be
-    // dropped. {v:1} carries no keys, so set() skips every one and this is a no-op apart
+    // dropped. It carries no keys, so set() skips every one and this is a no-op apart
     // from the reset and a cfg reload.
     _netFrOk={x:1}; _netFrSent={y:1};
-    if(_applyRestoredConfig({ v:1 })!==true) throw 'the minimal restore should have applied';
+    if(_applyRestoredConfig({ v:1, crc:_sumOf({ v:1 }) })!==true) throw 'the minimal restore should have applied';
     if(Object.keys(_netFrOk).length || Object.keys(_netFrSent).length) throw 'a restore must clear BOTH friendship markers';
     if(localStorage.getItem('fok-snake-friend-sent')!=='{}') throw 'the cleared delivery marker must reach storage';
     // The migrate pass QUEUES rather than firing a burst: the server admits one friend.php

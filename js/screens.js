@@ -1844,7 +1844,7 @@ function drawResetConfirm() {
     const K = _resetKind;
     const title = K==='settings' ? 'RESET ALL SETTINGS?' : K==='id' ? 'RESET PLAYER ID?' : K==='delete' ? 'DELETE MY DATA?' : 'RESET ALL STATS?';
     const note  = K==='settings' ? 'audio  controls  display  network   (stats + id kept)'
-                : K==='id'       ? 'NEW ID -- your old friends can no longer invite you'
+                : K==='id'       ? 'NEW ID -- shop items are lost, friends must accept again'
                 : K==='delete'   ? 'the server forgets this id: friends  scores  backup  items'
                 :                  'scores  fokoins  achievements  shop';
     drawConfirm({ title, note, sel:quitConfirmSel, behind:drawSettings, danger:true });
@@ -2485,7 +2485,7 @@ function drawEventPage(){
     // members, no tournament, no archive, no pass -- because that is the server's
     // rule, and a screen that showed more would only be showing what the next
     // request will refuse.
-    if(eventYou() === 'pending'){
+    if(_evYou() === 'pending'){
         ct('WAITING FOR THE ORGANIZER TO LET YOU IN', CW/2, y, '#ffd700', FONT.HINT);
     } else {
         const bits = [];

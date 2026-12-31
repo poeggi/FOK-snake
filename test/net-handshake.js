@@ -40,6 +40,7 @@ const HOOKS = (myId) => `
     this.close = ()=>{};
     // getStats answers the selected pair __statsPair names (local type / remote type), or nothing.
     this.getStats = async ()=>{
+      if(__statsRaw) return new Map(__statsRaw);   // a whole report, as entries
       const m = new Map();
       if(!__statsPair) return m;
       m.set('L', { type:'local-candidate', candidateType:__statsPair[0], address:'10.0.0.1', relayProtocol:__statsPair[2] });   // [2]: what our relay end speaks (udp/tcp/tls), absent on a direct one
@@ -49,6 +50,10 @@ const HOOKS = (myId) => `
     };
   };
   globalThis.__statsPair = null;
+  globalThis.__statsRaw = null;
+  globalThis.__setStatsRaw = (v)=>{ __statsRaw = v; };
+  globalThis.__connArms = 0;
+  { const o = _netConnArm; _netConnArm = (s)=>{ __connArms++; return o(s); }; }
   // friend.php: records the request order so a test can prove the invite waited.
   // Stubbed at the _netPostRes layer, not _netPost: the friend path reads the STATUS
   // (429 = request ban), and _netPost is just its .json, so this covers both.
@@ -97,7 +102,7 @@ const HOOKS = (myId) => `
     // frOk = was the friendship already established AT THE MOMENT we sent this?
     // That is the whole question for the invite race.
     __out.push({ from: ${JSON.stringify(myId)}, to, type, payload: payload||'', frOk: !!_netFrOk[to] });
-    if(__sigFail) return { status: __sigFail, json: null };
+    if(__sigFail) return { status: __sigFail < 0 ? 0 : __sigFail, json: null };   // -1 = the POST never completed
     return { status: 200, json: { ok: true } };
   };
   globalThis.__setSigFail = (s)=>{ __sigFail = s|0; };
@@ -430,6 +435,7 @@ try {
     if(A.__turnLife() !== 0) throw new Error('nothing is held after a refusal');
     await round(A, B);
     if(A.__turnCalls() !== 1) throw new Error('a refusal holds the next ask off; got ' + A.__turnCalls());
+    pump(A, B); await flush(); pump(B, A); await flush();   // answered: from here a failure is a path that failed
     A.__out.length = 0;
     A.__rtcFail(); await flush();
     if(A.__state().sess) throw new Error('the attempt must have ended: ' + JSON.stringify(A.__state()));
@@ -441,10 +447,37 @@ try {
     A.__setTurn(()=>({ status:200, json:{ ok:true, ice:ICE_A, ttl:3600 }, err:'' }));
     await round(A, B);
     if(!A.__sessTurn()) throw new Error('precondition: built on the credential');
+    pump(A, B); await flush(); pump(B, A); await flush();
     A.__out.length = 0;
     A.__rtcFail(); await flush();
     if(A.__state().sess) throw new Error('the attempt must have ended: ' + JSON.stringify(A.__state()));
+    if(A.__state().msg !== 'NO PATH - P2P AND TURN FAILED') throw new Error('and says what it tried: ' + A.__state().msg);
     if(!A.__out.some(s => s.type === 'bye')) throw new Error('the peer is told');
+  });
+  await acheck('connect: the deadline restarts with the answer, and an offer nobody answered says NO RESPONSE', async () => {
+    const A = mk(A_ID), B = mk(B_ID);
+    await round(A, B);
+    if(A.__connArms !== 1) throw new Error('armed once when the pc is built, got ' + A.__connArms);
+    pump(A, B); await flush(); pump(B, A); await flush();
+    if(A.__connArms !== 2) throw new Error('the answer must restart it: the 6 s are for ICE, got ' + A.__connArms);
+    const C = mk(A_ID), D = mk(B_ID);
+    await round(C, D);
+    C.__rtcFail(); await flush();
+    if(C.__state().msg !== 'NO RESPONSE') throw new Error('no path was tried, so none failed: ' + C.__state().msg);
+  });
+  await acheck('path: the transport names the pair in use, and every pair tried is on record', async () => {
+    const A = mk(A_ID);
+    A.__gameSess(B_ID, 'host');
+    const pr = (id, l, r)=>[id, { type:'candidate-pair', nominated:true, state:'succeeded', localCandidateId:l, remoteCandidateId:r, requestsSent:3, responsesReceived:2, requestsReceived:1 }];
+    A.__setStatsRaw([
+      ['L1', { type:'local-candidate',  candidateType:'host',  address:'2001:db8::1' }], ['R1', { type:'remote-candidate', candidateType:'srflx', address:'2001:db8::2' }],
+      ['L2', { type:'local-candidate',  candidateType:'relay', address:'192.0.2.1', relayProtocol:'udp' }], ['R2', { type:'remote-candidate', candidateType:'relay', address:'192.0.2.2' }],
+      pr('P1', 'L1', 'R1'), pr('P2', 'L2', 'R2'),       // both nominated + succeeded: a relay pair swapped for a direct one
+      ['T', { type:'transport', selectedCandidatePairId:'P1' }] ]);
+    const r = await A.__pathStat(null);
+    if(r.kind !== 'direct') throw new Error('the relay pair is not the one in use: ' + r.kind + ' ' + r.path);
+    if(r.info.icePairs.length !== 2) throw new Error('both pairs belong in the export: ' + JSON.stringify(r.info.icePairs));
+    if(r.info.icePairs[0] !== 'host v6 > srflx v6  succeeded nom  tx3 rx2 in1') throw new Error('one readable line per pair: ' + r.info.icePairs[0]);
   });
   await acheck('turn: DISABLED never asks and builds STUN only, whatever is held', async () => {
     const A = mk(A_ID), B = mk(B_ID);
@@ -795,6 +828,18 @@ try {
     A.__setSigFail(0);
   });
 
+  await acheck('a candidate POST that never completed is retried once', async () => {
+    const A = txSess();
+    A.__setSigFail(-1);                               // the connection dropped: no status at all
+    A.__iceOut(cand(1));
+    await new Promise(r => setTimeout(r, 50));
+    A.__out.splice(0);
+    A.__setSigFail(0);
+    await new Promise(r => setTimeout(r, 500));
+    const out = A.__out.splice(0);
+    if(out.length !== 1 || out[0].type !== 'ice') throw new Error('expected exactly one ice retry, got ' + JSON.stringify(out.map(x=>x.type)));
+  });
+
   // The receiving half: what A batched is what B feeds its pc, in order and unchanged --
   // a batched candidate must take exactly the path a lone one takes.
   await acheck('the batch A sends is the candidate set B adds, in order', async () => {
@@ -984,6 +1029,16 @@ try {
       throw new Error('reconnect must NOT reset the peer session (seed/epoch changed)');
     const ans = B.__out.find(s=>s.type==='answer');
     if(!ans || !JSON.parse(ans.payload).rc) throw new Error('peer did not send an rc reconnect answer');
+    // The last packet is fresh, but the rebuilt channel is not open: the reconnect stands.
+    B.__live();
+    if(!B.__rcDbg().rc) throw new Error('a reconnect is not done before its channel is open');
+    B.__dcOpen();
+    if(B.__rcDbg().rc) throw new Error('the open channel ends the reconnect');
+    // The host repeats its offer until an answer lands, so a copy can arrive after the open.
+    const n = B.__pcCount();
+    B.__deliver({ from:A_ID, type:'offer', payload:off.payload });
+    await new Promise(r=>setTimeout(r,0));
+    if(B.__pcCount() !== n) throw new Error('a repeated offer must not tear the healthy link down');
   });
 
   // ---------------------------------------------------------------- decline

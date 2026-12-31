@@ -68,7 +68,7 @@ are the problem. Weigh every new request site and cadence against it.
   (`tourneyMailboxLost`). A `result` with `rows` is the standings. after_ms
   is honoured on the CALL (TT_AFTER_MAX 1 s).
 - Entering the 1vs1 screen: hello first, the roster on the lobby's own poll
-  (`fl`; friend.php only until the poll has served it once), then
+  (`fl`), then
   `_netTimeSync`. Hello and friend.php never share a tick.
 - PRESENCE is a cursor and deltas: `friends_since` on hello / `fs` on the
   poll, `friends_delta` whole states, `friends_at` next cursor,
@@ -168,7 +168,7 @@ hand a duel loser their stolen gear back).
 - 404 is soft. `itemSync` never marks `itemsSeeded` on a failed seed, so the
   reconcile (which deletes what the server never minted) never runs
   unseeded. `held` re-sends past grace; `stale seq` / `lost race` re-list
-  and retry once; a claim older than 110 min is dropped. An item with no uid
+  and retry once; a claim older than 10 min is dropped. An item with no uid
   is worn and stealable, just unattestable.
 - Stakes ride the wire: host-authored `sk` on every go, absent = OFF, echoed
   byte-exact; `_ttRoles` dresses a session that exists when the sheet lands.

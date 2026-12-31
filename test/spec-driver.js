@@ -44,7 +44,7 @@ const SPEC_HOOKS = `
     const arr = kind === 'out' ? _spOut : _spIn;
     _spDrop(arr, peer);
     const l = { peer, pc:{ close(){} }, dc:null, rdOk:true, iceQ:[], sub:false, kind,
-                dead:false, openAt:0, lastAt:_spNow(), live:false };
+                dead:false };
     l.dc = { readyState:'open', bufferedAmount:0,
              send(j){ __spq.push({ to:peer, kind, txt:j }); },
              close(){ l.dc.readyState = 'closed'; } };
@@ -106,7 +106,9 @@ const SPEC_HOOKS = `
   globalThis.__grant    = (ids)=> specGrant(ids);
   globalThis.__node     = (tid, nid)=> specNode(tid, nid);
   globalThis.__specOn   = ()=> netSpectating();
-  globalThis.__specRole = ()=> _spRole;
+  // What the node is, read off the state: a watcher by its depth, a player that took the
+  // backup feed by the generation it bumped.
+  globalThis.__specRole = ()=> _spOn ? (_spHops > 1 ? 'secondary' : 'primary') : (_spGen > 0 ? 'feeder' : '');
   globalThis.__specDbg  = ()=> Object.assign({}, netSpecDbg());
   globalThis.__specBias = ()=> netSpecBias();
   globalThis.__specHops = ()=> _spHops;

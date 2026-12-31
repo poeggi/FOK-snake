@@ -5,7 +5,7 @@
 // Offline-first contract: see net-api.js.
 // ============================================================================
 // ---- WebRTC session: P2P DataChannel; the server only relays SDP/ICE ----
-let _netSess = null;   // {peer, role:'host'|'peer', pc, dc, ...} -- var: hoisted callers must see undefined, never TDZ
+let _netSess = null;   // {peer, role:'host'|'peer', pc, dc, ...}
 // Server 'peer-net' hints, keyed by peer id: { ip, fam, selfFam }. The server's view of
 // each peer's public IP + address family, used to de-obfuscate mDNS ICE candidates (below).
 let _netPeerNet = {};
@@ -55,8 +55,9 @@ function _netIceBias(cand){
     return { candidate: p.join(' '), sdpMid: cand.sdpMid, sdpMLineIndex: cand.sdpMLineIndex, usernameFragment: cand.usernameFragment };
 }
 function _netIceRelease(s, cand){
-    try{ s.pc.addIceCandidate(_netIceBias(cand)).catch(()=>{}); }catch(e){}
+    try{ s.pc.addIceCandidate(_netIceBias(cand)).catch(_netIceErr); }catch(e){}
 }
+function _netIceErr(e){ _netDbg.iceErr = (_netDbg.iceErr|0) + 1; _netSigLog('! ice add ' + ((e && e.name) || e)); }
 function _netIceFlush(s){
     if(!s || !s.pc || !s.iceQ.length) return;
     const q = s.iceQ; s.iceQ = [];
@@ -108,7 +109,7 @@ function _netCandAddr(cand){
 // other network path here: an empty result just means hello carries no `nets` and the server
 // keeps matching us exactly the way it does today.
 function _netNetsGather(){
-    if(_netNetsBusy || typeof RTCPeerConnection !== 'function' || typeof setTimeout !== 'function') return;
+    if(_netNetsBusy || typeof RTCPeerConnection !== 'function') return;
     if(netOffline()) return;
     _netNetsBusy = true;
     let pc = null, tmr = null, done = false;
@@ -120,12 +121,12 @@ function _netNetsGather(){
     const finish = ()=>{
         if(done) return;
         done = true;
-        if(tmr != null && typeof clearTimeout === 'function') clearTimeout(tmr);
+        if(tmr != null) clearTimeout(tmr);
         try{ if(pc) pc.close(); }catch(e){}
         pc = null;
         const out = [];
         for(const f of [4, 6]) if(best[f]) out.push(best[f].addr);
-        _netNets = out.slice(0, NET_NETS_MAX);
+        _netNets = out;
         _netNetsAt = Date.now();
         _netNetsBusy = false;
         _netSigLog('nets ' + (out.join(' ') || 'none'));
@@ -185,7 +186,6 @@ function _netMkSess(peer, role){
              turn:false,   // the pc was built on a TURN credential: a failed connect had every path there is
              relayOnly:false,   // the pc may only take the relay (TURN RELAY: FORCED, on a credential)
              pathKind:'',       // 'turn' once the selected ICE pair has a relay end, 'direct' otherwise (_netPathStat)
-             lastSentTick:-1, lastPhase:'', lastBarsV:-1,
              lastRecvWall:0, reconnectAt:0, reconnecting:false,
              // simSeenWall: the last time we had PROOF the peer's sim advanced (see _netSimStalled).
              // 0 means "no baseline yet", which is never a fault -- a match that has not ticked cannot stall.
@@ -201,16 +201,15 @@ function _netMkSess(peer, role){
 // performance.now() (and every timer) froze during a screen-off.
 function _netMarkRecv(s){ if(s){ s.lastRecv = performance.now(); s.lastRecvWall = Date.now(); } }
 let _netHiddenAt = 0;   // Date.now() when we last went hidden, for the wake-up away-time
-// ICE candidates get ONE retry on a server 5xx: delivery is one-shot, and a lost
-// candidate silently narrows the paths ICE can pick from for the whole match (the
-// direct-IPv6 route rides exactly one of these). Other signals have their own
-// retry ladders (offer re-send, invite staleness) or are expendable.
-async function _netSignalIce(to, payload){
-    _netDbg.iceTx = (_netDbg.iceTx|0) + 1;
-    const r = await _netSignal(to, 'ice', payload);
-    if(r && !r.json && r.status >= 500 && typeof setTimeout === 'function')
-        setTimeout(() => { _netSignal(to, 'ice', payload); }, 400);
+// ICE candidates get ONE retry when the POST was lost or the server answered 5xx: delivery is
+// one-shot, and a lost candidate silently narrows the paths ICE can pick from for the whole
+// match (the direct-IPv6 route rides exactly one of these). A batch is retried WHOLE. Other
+// signals have their own retry ladders (offer re-send, invite staleness) or are expendable.
+async function _netIceSend(to, type, payload){
+    const r = await _netSignal(to, type, payload);
+    if(r && !r.json && (!r.status || r.status >= 500)) setTimeout(() => { _netSignal(to, type, payload); }, 400);
 }
+function _netSignalIce(to, cand){ _netDbg.iceTx = (_netDbg.iceTx|0) + 1; _netIceSend(to, 'ice', JSON.stringify(cand)); }
 // ---- ICE, batched into one signal (`ices`) ----
 // A duel start trickles a dozen candidates inside a second. Sent one signal.php POST
 // each they queue behind one another on the one connection, on workers that are already
@@ -241,28 +240,19 @@ function _netIceTxReset(to){
     if(q && q.t) clearTimeout(q.t);
     delete _netIceTx[to];
 }
-// The retry re-sends the WHOLE array, never its last element: half a batch is exactly the
-// silent narrowing of the candidate set that the one 5xx retry exists to prevent.
-async function _netSignalIces(to, arr){
-    const payload = JSON.stringify(arr);
-    _netDbg.iceBat = (_netDbg.iceBat|0) + 1;
-    const r = await _netSignal(to, 'ices', payload);
-    if(r && !r.json && r.status >= 500 && typeof setTimeout === 'function')
-        setTimeout(() => { _netSignal(to, 'ices', payload); }, 400);
-}
 function _netIceTxFlush(to){
     const q = _netIceTx[to];
     if(!q) return;
     if(q.t){ clearTimeout(q.t); q.t = null; }
     const buf = q.buf; q.buf = []; q.bytes = 0;
     if(!buf.length) return;
-    if(buf.length === 1){ _netSignalIce(to, JSON.stringify(buf[0])); return; }   // one candidate is not a batch
-    _netSignalIces(to, buf);
+    if(buf.length === 1){ _netSignalIce(to, buf[0]); return; }   // one candidate is not a batch
+    _netDbg.iceBat = (_netDbg.iceBat|0) + 1;
+    _netIceSend(to, 'ices', JSON.stringify(buf));
 }
 // The buffered ELEMENT is whatever the caller hands over, so a spectator's wrapped candidate
 // rides the same window, the same cap and the same 5xx retry as the duel's bare one.
 function _netIceOut(to, cand){
-    if(typeof setTimeout !== 'function'){ _netSignalIce(to, JSON.stringify(cand)); return; }
     let q = _netIceTx[to];
     if(!q) q = _netIceTx[to] = { buf:[], bytes:0, t:null, open:false };
     // The first candidate goes alone and at once -- unless one of OUR OWN requests is still
@@ -272,7 +262,7 @@ function _netIceOut(to, cand){
     // still its own request, one window later, with nothing of ours to queue behind.
     if(!q.open){
         q.open = true;
-        if(_netFlight <= 0){ _netSignalIce(to, JSON.stringify(cand)); return; }
+        if(_netFlight <= 0){ _netSignalIce(to, cand); return; }
     }
     const b = JSON.stringify(cand).length + 1;
     if(q.buf.length && q.bytes + b > NET_ICES_BYTES) _netIceTxFlush(to);
@@ -298,9 +288,17 @@ function _netRtcInit(peer, role){
             else if(!s.reconnectAt) _netReconnect(s);   // an established game lost its channel: rebuild it, do NOT end
         }
     };
-    // P2P gets 6 seconds; then the attempt ends.
-    if(_netTimers) _netSess.connT = setTimeout(()=>{ if(_netSess && _netSess.pc === pc && !_netSess.game) _netRtcFailed(_netSess); }, 6000);
+    _netConnArm(_netSess);
     return pc;
+}
+// The connect deadline: 6 s for ICE itself, then the attempt ends. Restarted when the answer
+// lands (host) and when a re-sent offer shows the answer was lost (answerer), so signalling
+// time is not charged to it.
+function _netConnArm(s){
+    if(!_netTimers || s.game) return;
+    if(s.connT) clearTimeout(s.connT);
+    const pc = s.pc;
+    s.connT = setTimeout(()=>{ if(_netSess === s && s.pc === pc && !s.game) _netRtcFailed(s); }, 6000);
 }
 // A pc that never came up: the attempt ends here and says what it tried. Built on a TURN
 // credential it had every path there is (direct, reflexive, relayed). Under TURN RELAY:
@@ -308,6 +306,9 @@ function _netRtcInit(peer, role){
 // because turn.php answered 503, it had the direct paths and nothing else.
 function _netRtcFailed(s){
     if(_netSess !== s || s.game) return;
+    if(!s.rdOk){ _netSigLog('! no answer'); _netSessionEnd('NO RESPONSE'); return; }   // the host's offer was never answered: no path was tried
+    // Read before the end below closes the pc: a closed one has no pairs left to report.
+    if(typeof s.pc.getStats === 'function') s.pc.getStats().then(st => { _netDbg.pairs = _netPairs(st); _netSigLog('pairs tried ' + _netDbg.pairs.length); }).catch(()=>{});
     if(s.turn){   // relay-only never tried a direct path, so it says only what it tried
         _netSigLog('! no path (' + (s.relayOnly ? 'turn' : 'p2p + turn') + ')');
         _netSessionEnd(s.relayOnly ? 'NO PATH - TURN FAILED' : 'NO PATH - P2P AND TURN FAILED');
@@ -369,6 +370,7 @@ async function _netRtcAnswer(peer, d){   // we accepted / we are the quick-match
     // in it belong to a pc that no longer exists on either side.
     const okey = String((d && d.sdp && d.sdp.sdp) || '');
     if(_netSess && _netSess.peer === peer && _netSess.offKey === okey){
+        _netConnArm(_netSess);
         _netSignal(peer, 'answer', JSON.stringify({ sdp: _netSess.pc && _netSess.pc.localDescription, profile:_netProfile(), v:_swVersion, rc:(d && d.rc)|0 }));
         return;
     }
@@ -438,13 +440,6 @@ function _netWire(dc){
     dc.onmessage = e => { if(_netSess){ _netMarkRecv(_netSess); _netHandleMsg(String(e.data)); } };
     dc.onclose = () => { const s = _netSess; if(s && s.game && !s.reconnectAt) _netReconnect(s); };   // unexpected close mid-game: rebuild, do not end
 }
-// A message type that is a one-shot CONTROL transition (a phase change), as opposed to the
-// self-healing input/liveness stream. The wire knows exactly three: 'go' (the one timeline
-// opener), 'req' (the one intent ask) and 'bye' (best-effort farewell). go/req are ECHO-
-// ACKNOWLEDGED: the sender keeps the pending packet in s.tx and retries until the receiver
-// answers it back verbatim with a:1 (_netTxShip/_netTxEcho in net-session.js). bye rides
-// best-effort -- its server-side signal twin is the reliable copy.
-function _netIsCtl(t){ return t === 'go' || t === 'req' || t === 'bye'; }
 // Every drop/divert decision runs FIRST; the time stamps are the FINAL act before serialize+send,
 // for every packet type alike. What sits between a stamp and the wire is pure one-way-delta error,
 // so the tail must be minimal AND constant -- a stamp taken before a variable amount of guard work
@@ -466,7 +461,7 @@ function _netSend(o){
         // session line: a halt bumps s.epoch while both sims keep ticking the old timeline until
         // the scheduled start, and a packet from that window stamped with the bumped epoch walks
         // through the receive gate onto a reset receiver -- whole-log refusals on every boundary.
-        o.ep = (typeof _rbEpoch === 'number') ? _rbEpoch|0 : (s.epoch|0);
+        o.ep = _rbEpoch|0;
     }
     if(o.w){
         // The radio-warm ping only needs SOMETHING on the wire within the doze interval, so if
@@ -528,14 +523,13 @@ function _netSend(o){
 // across clock nudges; it dies with the session, and at a resume boundary (an outage freezes a
 // parked device's raw clock, so the remembered offset may have jumped arbitrarily).
 function _netBurstReset(s){
-    s = s || _netSess; if(!s) return;
+    if(!s) return;
     s.bsFwd = Infinity; s.bsRev = Infinity; s.bsNf = 0; s.bsRevN = 0; s.bsSeq = 0; s.bsPeerC = null;
 }
 // Fire one burst datagram: _netSend stamps the net pts AND the raw rts as its final act; we add
 // our best raw forward-min so far (mr) and how many datagrams we have received (mn), so the peer
 // learns the one direction it cannot measure itself and can gate on our delivery count.
 function _netBurstPing(s){
-    s = s || _netSess;
     if(!s || !s.game || netPts() == null) return;
     _netSend({ t:'bs', sq: s.bsSeq++, mr:(s.bsFwd === Infinity ? null : Math.round(s.bsFwd)), mn: s.bsNf });
 }
@@ -550,7 +544,6 @@ function _netBurstPing(s){
 // stamps span arbitrary device epochs, so no per-sample magnitude bound is possible -- finiteness
 // here plus the rttMin window at the verdict (where the epochs cancel) are the sanity.
 function _netBurstRecv(s, m){
-    s = s || _netSess;
     if(!s || typeof m.rts !== 'number' || !Number.isFinite(m.rts)) return;
     const d = netRawPts() - m.rts;
     if(typeof m.pts === 'number' && Number.isFinite(m.pts)) s.bsPeerC = m.pts - m.rts;
@@ -564,7 +557,7 @@ function _netBurstRecv(s, m){
 // Both sides fold the SAME two numbers, so both recover the identical raw offset; only the HOST
 // turns it into the applied residual (the joiner takes its half from the go's bth).
 function _netBurstTheta(s){
-    s = s || _netSess; if(!s) return null;
+    if(!s) return null;
     if(s.bsNf < NET_BURST_MIN || s.bsRevN < NET_BURST_MIN) return null;   // starved (loss/doze): keep the old clock
     if(s.bsFwd === Infinity || s.bsRev === Infinity || s.bsPeerC == null) return null;
     const host = (s.role === 'host');
@@ -572,7 +565,7 @@ function _netBurstTheta(s){
     const mBA = host ? s.bsFwd : s.bsRev;   // B->A: the reverse
     const rttMin = mAB + mBA;               // the raw offsets cancel in the sum: this is 2x the min one-way latency
     if(!(rttMin >= 0) || rttMin > 5000) return null;   // impossible/absurd: a one-sided doze inflated one direction
-    return { o:(mBA - mAB) / 2, rttMin, host };   // o > 0 => the host RAW clock leads the joiner's
+    return { o:(mBA - mAB) / 2 };   // o > 0 => the host RAW clock leads the joiner's
 }
 // Convert a RAW offset to the SHARED-clock residual: how far the two NET clocks sit apart right
 // now. Each side's netPts carries its own correction (_netSync.ofs), so the raw offset is off by
@@ -589,7 +582,6 @@ function _netBurstResidual(s, o){
 // no convergence race; omitted, it is derived locally from this side's own burst samples (a
 // rejected or unusable burst -> no-op). Returns the applied ms, 0 when nothing was applied.
 function _netBurstApply(s, theta){
-    s = s || _netSess;
     if(!s || _netSync.ofs == null) return 0;
     if(theta == null){ const t = _netBurstTheta(s); if(!t) return 0; theta = _netBurstResidual(s, t.o); }
     if(!theta || !Number.isFinite(theta)) return 0;
@@ -609,16 +601,12 @@ function _netBurstApply(s, theta){
 // deadlines back, so the probe schedule cannot stretch -- then HOLD the collection window open
 // until NET_BURST_WAIT_MS past the LAST deadline. That window IS the largest round trip the burst
 // can verify; the early-out closes it the instant both directions are usable, so a healthy link
-// finishes at ~its own RTT. `done` fires at finish. With no timers available, or torn down
-// mid-burst, it degrades to a single synchronous ping + immediate done (which the accept-gate
-// then rejects as starved -> the prior clock is kept).
+// finishes at ~its own RTT. `done` fires at finish.
 function _netBurstRun(s, done){
-    s = s || _netSess;
     if(!s || !s.game){ if(done) done(); return; }
     if(s.bsRunning){ if(done) done(); return; }   // a second trigger must not _netBurstReset the run already collecting
     _netBurstReset(s);
     s.bsRunning = true;
-    if(typeof setTimeout !== 'function'){ _netBurstPing(s); s.bsRunning = false; if(done) done(); return; }
     const gap = NET_BURST_GAP_TICKS * TICK_MS;
     const t0 = performance.now();
     const dEnd = t0 + (NET_BURST_N - 1) * gap + NET_BURST_WAIT_MS;
@@ -650,7 +638,6 @@ function _netBurstRun(s, done){
 // WITHOUT a bth -- both sides keep the prior in-play clock, itself burst-verified at the last
 // boundary -- and the liveness silence ladder (not the clock sync) judges a genuinely dead peer.
 function _netBurstThenStart(s, then){
-    s = s || _netSess;
     if(!s || !s.game || s.role !== 'host'){ if(then) then(null); return; }
     let tries = 0;
     const attempt = ()=>{
@@ -658,7 +645,7 @@ function _netBurstThenStart(s, then){
         // A reply-triggered run may already be collecting (our previous try's datagrams opened the
         // peer's run, whose replies re-opened ours). WAIT for it rather than calling _netBurstRun --
         // its already-running early-out would fire `done` at once and burn every retry in one tick.
-        if(s.bsRunning && typeof setTimeout === 'function'){ setTimeout(attempt, 50); return; }
+        if(s.bsRunning){ setTimeout(attempt, 50); return; }
         _netBurstRun(s, ()=>{
             if(_netSess !== s || !s.game) return;
             const bt = _netBurstTheta(s);
@@ -678,14 +665,37 @@ function _netBurstThenStart(s, then){
     };
     attempt();
 }
+// One line per ICE candidate pair: what was tried and how far its checks got. tx/rx = our
+// checks sent / answered, in = the peer's checks that reached us. Sent on both sides and
+// received on neither = the network between them drops it.
+function _netCandLbl(c){
+    if(!c) return '?';
+    const a = c.address || c.ip || '';
+    return (c.candidateType || '?') + (c.relayProtocol ? '(' + c.relayProtocol + ')' : '')
+        + (a ? (a.indexOf(':') >= 0 ? ' v6' : (/\.local$/i.test(a) ? ' mdns' : ' v4')) : '');
+}
+function _netPairs(st){
+    const out = [], n = v => typeof v === 'number' ? v : '?';
+    st.forEach(r => {
+        if(r.type !== 'candidate-pair') return;
+        out.push(_netCandLbl(st.get(r.localCandidateId)) + ' > ' + _netCandLbl(st.get(r.remoteCandidateId)) + '  ' + r.state + (r.nominated ? ' nom' : '')
+            + '  tx' + n(r.requestsSent) + ' rx' + n(r.responsesReceived) + ' in' + n(r.requestsReceived));
+    });
+    return out.slice(0, 40);
+}
 // Read the SELECTED ICE candidate pair so we KNOW the real path: host = direct LAN (~1ms),
 // srflx/prflx = reflexive -- hairpins out through the router/internet even on one LAN, the usual
 // cause of "same-Wifi but 100ms jitter" -- relay = via the TURN relay. Plus the pair's RTT.
 function _netPathStat(s){
     if(!s || !s.pc || typeof s.pc.getStats !== 'function') return;
     s.pc.getStats().then(st => {
-        let pair = null;
-        st.forEach(r => { if(r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
+        _netDbg.pairs = _netPairs(st);
+        // The transport names the pair in use. Several can read nominated + succeeded at once
+        // (a relay pair swapped for a direct one stays both), so the pairs alone cannot say.
+        let pair = null, sel = null;
+        st.forEach(r => { if(r.type === 'transport' && r.selectedCandidatePairId) sel = r.selectedCandidatePairId; });
+        if(sel) pair = st.get(sel) || null;
+        if(!pair) st.forEach(r => { if(r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') pair = r; });
         if(!pair) st.forEach(r => { if(!pair && r.type === 'candidate-pair' && r.state === 'succeeded') pair = r; });
         if(!pair) return;
         const loc = st.get(pair.localCandidateId), rem = st.get(pair.remoteCandidateId);
@@ -793,7 +803,7 @@ function _netLiveCheck(){
     // repair nothing. Warn, then end the match -- there is no third thing to try.
     if(_netSimStalled(s, RB_SIM_KILL_MS)){ _netSigLog('! peer sim stalled -> ending'); _netSessionEnd('CONNECTION LOST'); return; }
     if(silent > RB_RECONNECT_MS && !s.reconnectAt) _netReconnect(s);
-    else if(s.reconnectAt && silent < RB_WARN_MS) _netReconnectDone(s);   // packets flowing again -- recovered
+    else if(s.reconnectAt && silent < RB_WARN_MS && s.dc && s.dc.readyState === 'open') _netReconnectDone(s);   // packets flowing again on an open channel -- recovered
 }
 // ---- mid-game reconnect: rebuild the p2p transport WITHOUT restarting the match ----
 // The sim keeps running on both sides throughout (each ticks off the shared clock), so once
@@ -817,12 +827,12 @@ function _netReconnect(s){
 }
 function _netReconnectDone(s){
     if(!s) return;
-    s.reconnectAt = 0; s.reconnecting = false; s.rcOfferSdp = null;
+    s.reconnectAt = 0; s.reconnecting = false;   // rcOfferSdp stays: a late copy of that offer is still a duplicate
     _netHs.offerTo = null; _netHs.offerPayload = null;
 }
 function _netRtcRebuild(s){
     try{ if(s.dc){ s.dc.onopen=s.dc.onmessage=s.dc.onclose=null; s.dc.close(); } }catch(e){}
-    try{ if(s.pc){ s.pc.onconnectionstatechange=s.pc.onicecandidate=s.pc.ondatachannel=null; s.pc.close(); } }catch(e){}
+    try{ if(s.pc){ s.pc.onconnectionstatechange=s.pc.onicecandidate=null; s.pc.close(); } }catch(e){}
     s.dc = null;
     s.rdOk = false; s.iceQ = [];   // candidates for the dead pc are void; the rebuild parks afresh
     // What is held, no ask: the kill clock is running. A match that rode the relay topped
@@ -852,9 +862,9 @@ async function _netRtcReanswer(from, d){
     const s = _netSess;
     const sdpStr = d.sdp && d.sdp.sdp;
     // The host re-sends the SAME offer every ~2s until it hears an answer. A duplicate must
-    // NOT tear down and rebuild the pc we are already answering on -- re-send the answer and
-    // keep the forming connection (mirrors the initial-handshake duplicate-offer path).
-    if(s.reconnecting && s.pc && s.rcOfferSdp === sdpStr){
+    // NOT tear down and rebuild the pc we already answered on, forming or open -- re-send the
+    // answer and keep the connection (mirrors the initial-handshake duplicate-offer path).
+    if(s.pc && s.rcOfferSdp === sdpStr){
         if(s.pc.localDescription) _netSignal(from, 'answer', JSON.stringify({ sdp:s.pc.localDescription, rc:(d.rc|0), v:_swVersion }));
         return;
     }

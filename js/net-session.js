@@ -3,7 +3,7 @@
 // invites, quick match, the signal dispatcher, transition control, in-duel
 // message handling and teardown. NETCODE (deterministic rollback): both
 // clients run the deterministic sim locally from the shared seed; own input
-// applies instantly (local feel on BOTH ends) and travels tick-stamped to the
+// is authored one tick ahead and sent at once, tick-stamped, to the
 // peer. The sim has no authority -- only inputs cross the wire -- but every
 // TIMELINE ORIGIN (match/rematch/level/respawn/resume) is HOST-authored: the
 // host runs a clock burst, authors start_pts on the agreed clock and ships ONE
@@ -49,10 +49,8 @@ function netLobbyEnter(){
     if(_netOk()){
         _netHello();                                // presence right away, and the unreachable notice
         // The roster rides the poll this screen holds anyway (`fl`): peer-side
-        // removals are noticed off it just as friend.php noticed them. Until the poll has
-        // served it once, friend.php stands, exactly as on the friends screen.
+        // removals are noticed off it.
         _netFlWant = true;
-        if(!_netFrPoll) _netFrRefresh(false);
         // Last: every sample waits for our own wire to go quiet, so the requests above
         // clear it first. By AGE only -- a deep link lands here without passing the
         // MULTIPLAYER entry, so the same refresh sits on both doors.
@@ -290,6 +288,7 @@ function _netOnSignal(sig){
                     // still land, and setting it on the current pc wedges the connect for good.
                     if(_netSess.pc && d.sdp && (d.rc|0) === (_netSess.rc|0)){
                         const s = _netSess;
+                        if(!s.rdOk) _netConnArm(s);   // ICE starts here
                         s.pc.setRemoteDescription(d.sdp)
                             .then(()=>{ if(_netSess === s){ s.rdOk = true; _netIceFlush(s); } })
                             .catch(()=>{});
@@ -396,9 +395,9 @@ function _netTxShip(s, pkt){
         s.tx.tries++; s.tx.lastAt = _wall();
         _netDbg.retx = (_netDbg.retx|0) + 1;
         _netSend(pkt);
-        if(n < 2 && typeof setTimeout === 'function') setTimeout(()=>rep(n+1), 100);
+        if(n < 2) setTimeout(()=>rep(n+1), 100);
     };
-    if(typeof setTimeout === 'function') setTimeout(()=>rep(1), 100);
+    setTimeout(()=>rep(1), 100);
 }
 // One liveness pass over the pending transition: re-send ~1/s, and judge the ONE deadline.
 // Only an unanswered 'go' kills -- the peer then never adopted the timeline we are already
@@ -445,7 +444,7 @@ function _netTxEcho(s, m){
 function _netArmBegin(s, atPts, fn){
     s.beginAt = atPts; s.beginFn = fn;
     const wait = Math.max(0, Math.min(5000, atPts - netPts()));
-    if(wait <= 0 || typeof setTimeout !== 'function') _netFireBegin(s);
+    if(wait <= 0) _netFireBegin(s);
     else setTimeout(()=>{ _netFireBegin(s); }, wait);
 }
 // Fire an armed begin exactly once, whichever path reaches it first (timer, clock, or peer ask).
@@ -461,10 +460,9 @@ function _netFireBegin(s){
 // still behind our line has not echoed our 'go', so the pending-transition retries are already
 // re-serving it (_netTxTick); a peer AHEAD of our line means our own begin is overdue, which
 // _netEpochRecover fires off the shared clock below.
-function _netEpochSplit(s, peerEp){
+function _netEpochSplit(s){
     _netDbg.epDrop = (_netDbg.epDrop|0) + 1;
     if(!s.epSplitAt) s.epSplitAt = _wall();
-    s.epPeer = peerEp;
 }
 // Recovery from a persistent split, one pass per liveness tick:
 //   1. An overdue begin fires off the shared clock. The usual cause is our own one-shot never
@@ -481,9 +479,8 @@ function _netEpochRecover(s){
     if(_wall() - s.epSplitAt > RB_PERSIST_KILL_MS){ _netSessionEnd('OUT OF SYNC - MATCH ENDED'); return true; }
     return false;
 }
-// The epoch of OUR tick base. In worker-duel mode the base lives in the worker, so fall back to
-// the session line -- the same reading the epoch gate takes.
-function _netMyEpoch(){ return (typeof _rbEpoch === 'number') ? _rbEpoch|0 : (_netSess ? _netSess.epoch|0 : 0); }
+// The epoch of OUR tick base, mirrored on main in worker-duel mode.
+function _netMyEpoch(){ return _rbEpoch|0; }
 // Server-issued start: both peers call start.php and receive the IDENTICAL
 // absolute start PTS (the server owns the clock, so it owns the start point).
 // A VERIFIED sync is a precondition, not a nicety: the two sims share one tick
@@ -558,8 +555,7 @@ async function _netRequestStart(s, reason){
     if(!identityOnly) s.startPts = d.start_pts;   // tick 0 of the shared timeline, for THIS epoch
     // The item-registry match handle plus THIS side's attestation secret. duel-core MACs its
     // ownership digest with the secret once a second, which is what lets the server verify a
-    // steal it did not witness (see _wsAttest, items.js). Additive: a server that does not
-    // send them leaves the duel unattested, exactly as it ran before the registry.
+    // steal it did not witness (see _wsAttest, items.js).
     if(typeof d.mid === 'string') s.mid = d.mid;
     if(typeof d.secret === 'string') s.secret = d.secret;
     // The identity usually lands before the begin, which seeds it into the core. A begin that
@@ -602,9 +598,8 @@ async function _netRequestStart(s, reason){
     // Every server-authored start -- the FIRST start and a rematch alike -- runs the boundary burst
     // first, so both clocks meet at the shared midpoint before start_pts is read (the joiner applies
     // its half from the `bth` on the start packet). This is the SAME p2p clock sync a level boundary
-    // does; the first start is no longer the one path that skipped it and left each client anchored on
-    // its own independent server-sync offset -- the widest the clocks ever sit apart, right at level 1
-    // where the snakes are closest and a dropped/late input is most likely to force a visible rollback.
+    // does: without it each client opens on its own server-sync offset, the widest the clocks ever sit
+    // apart, right at level 1 where the snakes are closest and a late input forces a visible rollback.
     // A server-registered start is a NEW match, the first or a rematch alike: the raw offset the
     // previous boundary remembered is minutes old by the time the PLAY AGAIN dialog is answered,
     // and a parked page freezes a device's raw clock meanwhile. The low-pass memory is dropped,
@@ -770,7 +765,7 @@ function _netHandleParsed(m, srcIdx){
     if(_netSess && (m.t === 'in' || m.t === 'h' || m.t === 'st' || m.t === 'rs')){
         // A peer stamping an epoch other than our base announces the split on every packet it
         // sends. Recover off that, not off the player pressing something.
-        if((m.ep|0) !== _netMyEpoch()){ _netEpochSplit(_netSess, m.ep|0); return; }
+        if((m.ep|0) !== _netMyEpoch()){ _netEpochSplit(_netSess); return; }
         _netSess.epSplitAt = 0;   // a packet on our own base: the two tick streams are shared again
     }
     switch(m.t){
@@ -787,7 +782,7 @@ function _netHandleParsed(m, srcIdx){
             // where _netSend stamped it (the echo keeps it: it declares the ORIGINAL send moment).
             _netSend(Object.assign({ a:1 }, m));
             if(s.tx && s.tx.pkt.t === 'req'){ s.tx = null; }   // the go IS the answer to our pending ask: stop its retries
-            const ep = (typeof m.epoch === 'number') ? m.epoch|0 : (s.epoch|0);
+            const ep = m.epoch|0;
             if(s.ctlEpoch === ep) break;   // a retry of a boundary already applied: the re-echo above was all it needed
             if(m.why === 'match' && inGame) break;   // a stale first-start must not restart a running match
             // No shared clock, no match: starting on different timelines is exactly
@@ -842,7 +837,7 @@ function _netHandleParsed(m, srcIdx){
             // A SPECTATOR pushes every boundary's origin its own bias into the future, so its sim
             // opens late by exactly the amount it runs behind (net-spec.js). Same one number, one
             // addition: the whole "spectators are delayed" behaviour is this line plus the matching
-            // delay on the very first boot. A player's bias is 0 and this is the old assignment.
+            // delay on the very first boot. A player's bias is 0.
             const gPts = m.startPts + netSpecBias();
             s.startPts = gPts;         // the epoch tick 0 is measured from: every boundary moves it
             s.epoch = ep;              // stay on the pair's epoch line
@@ -896,14 +891,14 @@ function _netHandleParsed(m, srcIdx){
             _netSend(Object.assign({ a:1 }, m));
             if(m.why === 'level'){   // joiner asks P0 to open the next level; the epoch pins it to the boundary
                 if(s.role !== 'host') break;
-                if(typeof m.epoch !== 'number' || (m.epoch|0) === (s.epoch|0)) _netStartNextLevel(s);
+                if((m.epoch|0) === (s.epoch|0)) _netStartNextLevel(s);
                 // Behind our line: a joiner that missed the boundary we already opened. No action --
                 // that go is still pending in OUR tx slot and its retries are already re-serving it.
             } else if(m.why === 'again'){   // match over, peer pressed PLAY AGAIN (either role sends it)
                 s.peerAgain = true; _netMaybeRestart(); _uiDirty = true;
             } else if(m.why === 'resume'){   // the resync SENDER settled as the joiner (it healed the host): ask for the clock re-anchor
                 if(s.role !== 'host') break;
-                if(typeof m.epoch !== 'number' || (m.epoch|0) === (s.epoch|0)) _netRecoveryStart(s);
+                if((m.epoch|0) === (s.epoch|0)) _netRecoveryStart(s);
                 // Behind our line: a boundary is already open; its pending go re-serves the re-anchor.
             }
             break;
@@ -953,7 +948,7 @@ function netDuelWarn(){
     // OUT OF SYNC is the OTHER fault: the link is fine, the worlds diverged (a hash
     // disagreed). duel-core fires one targeted repair per verdict; this banner is its live
     // status. It clears the instant a hash agrees again (_rbBadSince -> 0); unhealed past
-    // the same 2s deadline as silence, the liveness timer ends the match. The age is
+    // the same RB_PERSIST_KILL_MS deadline as silence, the liveness timer ends the match. The age is
     // clamped to >= 1: a verdict landing in the same Date.now() millisecond as this check
     // would otherwise read as age 0 = healthy and hide the banner for that instant.
     const dsyFor = _netWD() ? (_netDbg.dsyFor|0) : (_rbBadSince ? Math.max(1, Date.now() - _rbBadSince) : 0);
@@ -1205,7 +1200,7 @@ function _netTeardown(){
     if(s.liveT) clearInterval(s.liveT);
     if(s.warmT) clearInterval(s.warmT);
     try{ if(s.dc){ s.dc.onopen=s.dc.onmessage=s.dc.onclose=null; s.dc.close(); } }catch(e){}
-    try{ if(s.pc){ s.pc.onconnectionstatechange=s.pc.onicecandidate=s.pc.ondatachannel=null; s.pc.close(); } }catch(e){}
+    try{ if(s.pc){ s.pc.onconnectionstatechange=s.pc.onicecandidate=null; s.pc.close(); } }catch(e){}
     s.dc = null; s.pc = null; s.rdOk = false; s.iceQ = [];
 }
 

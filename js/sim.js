@@ -1360,7 +1360,7 @@ function simArmRebase(){
     for(const a of _armSlots){ if(a && !a.off){ a.since = simTick; a.go = false; } }
 }
 function simArmTick(){
-    if(typeof _replaying !== 'undefined' && _replaying) return;   // a re-sim replays the log; it must not author anew
+    if(_replaying) return;   // a re-sim replays the log; it must not author anew
     for(let p = 0; p < 2; p++){
         const a = _armSlots[p]; if(!a) continue;
         const P = players ? players[p] : (p === 0 ? { dir, dirQueue, boosting, alive:true } : null);
@@ -1391,7 +1391,7 @@ function simArmTick(){
 // resolves for itself. Do not fork this hook per home -- two issue bodies is how the modes
 // drift apart while the mechanic above them still looks single-sourced.
 function simArmIssue(p, kind, d){
-    if(typeof netLocalInput === 'function' && netLocalInput(kind, 0, d, true)) return;
+    if(netLocalInput(kind, 0, d, true)) return;
     simCommand(kind === 'bs' ? { t:'boost', p, dir:d } : { t:'boostend', p });
     if(players) return;
     // Classic score submissions replay the input log server-side: the ENGAGE (not the

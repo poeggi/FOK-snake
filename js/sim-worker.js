@@ -54,10 +54,6 @@ self._msgNow = () => performance.now();
 self.netGameActive = () => _dcOn;
 self.netMyIndex = () => _dcMy;
 self.netSpectating = () => _dcSpec;
-// A spectator's sim origin is already biased on MAIN (net-session.js adds it to startPts
-// before the worker is told), so the worker needs no bias of its own -- it just ticks the
-// startPts it was handed. Declared for the core's benefit only.
-self.netSpecBias = () => 0;
 // Monotonic wall reading -- see net-api.js _wall(): the lockstep timeline must not ride the
 // OS-adjustable Date.now(), or NTP slews leak in as drift. timeOrigin pins performance.now()
 // to a one-time wall capture. The worker twin MUST match net-api.js exactly.
@@ -181,8 +177,8 @@ function _step() {
         // A tick threw. Without this catch the exception would skip the re-arm below and
         // kill the chain for the life of the worker: _running stays true, so every later
         // _run(true) -- a rematch's duelStartNet included -- sees a live loop and returns.
-        // That is the SIM STALL wedge seen in the field: board frozen, restarts silently
-        // dead, only a page reload heals. The sim state may well be corrupt, but the
+        // That is a wedge only a page reload heals: board frozen, restarts silently dead.
+        // The sim state may well be corrupt, but the
         // CHAIN must survive -- the next boundary (rematch/level/respawn/menu start)
         // rebuilds the state anyway. Drop the accrued backlog so a deterministically
         // throwing state costs one throw per tick period, not a MAX_CATCHUP burst; post
@@ -229,8 +225,7 @@ function _stepTicks() {
     // Post every tick during gameplay; menus/splash only pace cosmetic animation off
     // simNow, so 30 Hz halves the idle message churn with no visible cost. Any tick that
     // emitted events posts regardless -- events must never wait.
-    const gameplay = phase!=='splash' && phase!=='menu' && phase!=='settings' && phase!=='scores'
-                  && phase!=='achievements' && phase!=='shop' && phase!=='credits' && phase!=='news';
+    const gameplay = phase!=='splash' && phase!=='menu';   // main posts 'menu' for every screen outside play
     if (ran > 0 && (gameplay || simEvents.length || simTick % 2 === 0)) _post();
 }
 
@@ -246,6 +241,17 @@ function _run(on) {
         _running = false;
         if (_timer) { clearTimeout(_timer); _timer = null; }
     }
+}
+
+// The tail of every begin (start, level, respawn), after _rbReset: fresh counters, the phase
+// seeded on the new grid, the elapsed ticks settled, the loop running.
+function _dcBegun() {
+    _netDbg.inRx = 0; _netDbg.inTx = 0; _netDbg.inLog.length = 0;
+    _dcEvents.length = 0; _dcRewTo = 0; _duelMsg = '';
+    _last = performance.now(); _acc = 0; _dcSnapN = 0; _dcSnapAt = 0;
+    _dcSeedPhase();   // the grid exists now: set the phase once (pset -> 1x)
+    _dcBoundarySettle();
+    _post(); _run(true);
 }
 
 // Command handling lives in sim.js (simCommand) so the sim effect is identical here and in
@@ -264,12 +270,7 @@ onmessage = (e) => {
             // Only on a MATCH start: the level and respawn boundaries below keep the same mid,
             // and resetting there would drop a pending claim and rewind every instance version.
             _wsClaimReset(m.mid, m.sec, m.ids, m.seqs);
-            _netDbg.inRx = 0; _netDbg.inTx = 0; _netDbg.inLog.length = 0;
-            _dcEvents.length = 0; _dcRewTo = 0; _duelMsg = '';
-            _last = performance.now(); _acc = 0; _dcSnapN = 0; _dcSnapAt = 0;
-            _dcSeedPhase();   // the grid exists now: set the phase once (pset -> 1x)
-            _dcBoundarySettle();
-            _post(); _run(true);
+            _dcBegun();
             break;
         case 'duelClock':      // main re-anchored (paired with a new start_pts where required)
             _dcOfs = m.ofs; if (m.startPts != null) _dcStartPts = m.startPts;
@@ -284,12 +285,7 @@ onmessage = (e) => {
             if (m.spec !== undefined) _dcSpec = !!m.spec;
             simCommand({ t:'startDuelLevel', level: m.lvl|0 });   // host-authored target level, carried on the go
             _rbReset();   // startDuelLevel rewound simTick; the rollback base reads it
-            _netDbg.inRx = 0; _netDbg.inTx = 0; _netDbg.inLog.length = 0;
-            _dcEvents.length = 0; _dcRewTo = 0; _duelMsg = '';
-            _last = performance.now(); _acc = 0; _dcSnapN = 0; _dcSnapAt = 0;
-            _dcSeedPhase();
-            _dcBoundarySettle();
-            _post(); _run(true);
+            _dcBegun();
             break;
         case 'duelRespawnNet': // post-death restart (mirrors duelLevelNet; seed + level stay, board rebuilt)
             if (!_dcOn) break;
@@ -297,12 +293,7 @@ onmessage = (e) => {
             if (m.spec !== undefined) _dcSpec = !!m.spec;
             simCommand({ t:'startDuelRespawn' });
             _rbReset();   // startDuelRespawn rewound simTick; the rollback base reads it
-            _netDbg.inRx = 0; _netDbg.inTx = 0; _netDbg.inLog.length = 0;
-            _dcEvents.length = 0; _dcRewTo = 0; _duelMsg = '';
-            _last = performance.now(); _acc = 0; _dcSnapN = 0; _dcSnapAt = 0;
-            _dcSeedPhase();
-            _dcBoundarySettle();
-            _post(); _run(true);
+            _dcBegun();
             break;
         case 'duelResync':     // transport asks the host to ship the full state (reconnect)
             if (_dcOn) _rbArmFullResync();

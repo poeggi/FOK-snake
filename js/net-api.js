@@ -9,7 +9,7 @@
 // point no-ops when cfg.offline is ON, when the browser lacks fetch/WebRTC/
 // timers, or when the server is unreachable. Every network failure is a silent
 // soft failure -- local play must work IDENTICALLY with the server down, the
-// device offline, or these files deleted (all callers guard with typeof).
+// device offline.
 // ============================================================================
 const NET_BASE = 'https://fok-server.poggensee.it';
 // The one STUN host, shared by every RTCPeerConnection in this client. It MUST resolve
@@ -211,7 +211,7 @@ let _netDbg = { rtt:-1, p2pRtt:-1, srvOfs:0, peerTkOfs:0, lag:0, inRx:0, inTx:0,
                 pollAt:0, pollHeld:false,   // pollAt = when the in-flight poll opened (0 = none open)
                 lagAvg:0, lagMin:0, lagMax:0, lagN:0 };   // peer PTS delta, averaged over _netLagN
 let _netLagN = [];   // rolling window of peer PTS deltas: one sample is noise, the average is the figure
-function _netSigLog(line){ _netDbg.sigLog.unshift(line); if(_netDbg.sigLog.length>6) _netDbg.sigLog.length=6; _uiDirty=true; }
+function _netSigLog(line){ _netDbg.sigLog.unshift(line); if(_netDbg.sigLog.length>30) _netDbg.sigLog.length=30; _uiDirty=true; }
 
 // ---- OUR OWN TRAFFIC, and the server's own queue ----
 // The clock offset is this device's ONE binding onto the shared clock, and HALF of any
@@ -406,7 +406,7 @@ function _netTokNo(path, status, j){
     return status === 401 || (status === 429 && !!j && j.error === 'too many attempts' && path.indexOf('/api/event.php') !== 0);
 }
 function netIdRefused(){ return _netIdRefused; }
-function netIdentityChanged(){ _netIdRefused = false; _netHelloSeen = false; _netTurn = null; _netTurnNoAt = 0; if(_netOk()) _netHello(); }   // a credential is minted for an id, so the old one goes with it, and so does a refusal's backoff
+function netIdentityChanged(){ _netIdRefused = false; _netHelloSeen = false; _netTurn = null; _netTurnNoAt = 0; if(_netOk()) _netHello().then(() => _netFrRefresh(true)); }   // a credential is minted for an id, so the old one goes with it, and so does a refusal's backoff. The friends are asked again once the hello has bound the id
 
 // ---- transport (soft-fail JSON; null = any kind of failure) ----
 // Returns {status, json}: json is null unless the server said ok. status 0 = the
@@ -552,9 +552,9 @@ function _netTurnReady(){
     if(!_netTurnDue()) return null;
     return new Promise(res => {
         let t = null;
-        const done = () => { if(t != null && typeof clearTimeout === 'function') clearTimeout(t); t = null; res(); };
+        const done = () => { if(t != null) clearTimeout(t); t = null; res(); };
         _netTurnAsk().then(done, done);
-        if(typeof setTimeout === 'function') t = setTimeout(done, NET_TURN_WAIT_MS);
+        t = setTimeout(done, NET_TURN_WAIT_MS);
     });
 }
 // Every caller ignored the result of this, so the server REFUSING a signal was
@@ -783,7 +783,7 @@ async function _netTimeSync(force){
                 // two round trips (the menu-music gate waits on exactly that). The rest refine it.
                 if(_netSync.ofs == null) _netSync = { ofs: smp.ofs, rtt, at: Date.now() };
             }
-            if(i < n && typeof setTimeout === 'function') await new Promise(res => setTimeout(res, NET_GAP_MS));
+            if(i < n) await new Promise(res => setTimeout(res, NET_GAP_MS));
         }
     } finally { _netSyncBusy = false; }
     // Guard the ADOPTION, not just the start: a sweep begun before a match can land after
@@ -880,7 +880,7 @@ function netDebugQuad(){
     // Two different facts, because one cannot answer for the other: whether a
     // connection is OPEN right now, and how long since the last completed exchange.
     // On a held long-poll those diverge by design -- the connection sits open for
-    // up to 8s saying nothing, so the age climbing to ~8s is health, not silence.
+    // up to NET_POLL_S saying nothing, so the age climbing to that is health, not silence.
     // HELD = one connection held open (matchmaking screens), REQ = a plain request
     // in flight, idle = between polls (main menu: one every 10s).
     if(d.lastSrvAt){
@@ -896,14 +896,14 @@ function netDebugQuad(){
     if(_netQ.at && Date.now() - _netQ.at < NET_QMS_FRESH_MS)
         (netSelfStacked() ? Nm : Nx).push('q ' + _netQ.ms + 'ms x' + _netQ.flight
             + (netSelfStacked() ? ' SELF-STACKED' : '') + '  mx' + _netFlightMax);
-    for(const e of _netDbg.sigLog.slice(-3)) Nx.push(e);   // last few only -- ICE floods it mid-game
+    for(const e of _netDbg.sigLog.slice(0,3)) Nx.push(e);   // the newest few only -- ICE floods it mid-game
     return { net:{main:Nm,more:Nx}, time:{main:Tm,more:Tx}, sim:{main:Sm,more:Sx} };
 }
 // Watchable = playing AND online. A stale 'playing' with the friend gone offline would
 // otherwise offer a watch that can only time out.
 function netFriendPlaying(id){ return _netFriendsPlaying[id] === true && _netFriendsOnline[id] === true; }
 function netFriendE2E(id){
-    const theirs = _netFriendsLat ? _netFriendsLat[id] : null;
+    const theirs = _netFriendsLat[id];
     const ours = _netLat.value != null ? _netLat.value : (_netDbg.rtt >= 0 ? _netDbg.rtt : null);
     if(theirs == null || ours == null) return null;
     return Math.round(theirs/2 + ours/2);   // send->receive via the server path (NOT an RTT)
@@ -945,10 +945,7 @@ function netDuelPlatforms(){
 }
 // The two duel snakes' LOOKS in PLAYER order (P0 = host, P1 = joiner). Each side
 // knows its own config and the peer's exchanged profile, and both derive the pair
-// the same way -- so the duel looks IDENTICAL on both screens. Previously each
-// client rendered P0 with its OWN colour and P1 with the next index, so the two
-// players saw different colours for the same snakes and never saw each other's
-// cosmetics (the profile carried them; nothing read them). null = not online.
+// the same way -- so the duel looks IDENTICAL on both screens. null = not online.
 // Memoized: three call sites read this EVERY FRAME (HUD + both board draws), yet every
 // input is fixed for the whole match -- the peer profile object only ever changes by
 // reference, and the shop/settings are unreachable mid-duel.
@@ -1011,6 +1008,8 @@ function netDebugInfo(){
              peerLagMs:_netDbg.lag, peerPtsDeltaAvgMs:_netDbg.lagAvg, peerPtsDeltaMinMs:_netDbg.lagMin, peerPtsDeltaMaxMs:_netDbg.lagMax, peerPtsDeltaN:_netDbg.lagN, ptsSync:{ synced:_netSync.ofs!=null, offsetMs:_netSync.ofs, rttMs:_netSync.rtt, ageMs:_netSync.at?Date.now()-_netSync.at:null },
              latencyReport:{ ms:_netLat.value, ageMs:_netLat.at?Date.now()-_netLat.at:null }, friendsLatency:_netFriendsLat,
              session: _netSess ? { peer:_netSess.peer, role:_netSess.role, game:_netSess.game } : null,
+             sigLog:_netDbg.sigLog.slice(), icePairs:_netDbg.pairs || [], iceAddErrs:_netDbg.iceErr|0,   // newest first; every pair ICE tried, as last read
+             epochDrops:_netDbg.epDrop|0, oversizeDrops:_netDbg.stbig|0, desyncAt:_rbDbg.desyncAt || '',
              iceDeob:_netDbg.iceDeob|0, peerNet: _netSess ? (_netPeerNet[_netSess.peer] || null) : null,
              turnLifeS: _netTurn ? Math.round(_netTurnLife() / 1000) : null, turnMode: cfg.turnMode|0,   // the TURN credential held: seconds left, or none; the setting (0 auto, 1 forced, 2 disabled)
              turnPc: !!(_netSess && _netSess.turn), pathKind: _netSess ? (_netSess.pathKind || '') : null,   // this session's pc was built on the credential; what its selected ICE pair is ('turn' / 'direct', '' unread)
@@ -1021,7 +1020,7 @@ function netDebugInfo(){
              // itself: the same wait read against 1 is the server's load, against 3 it is ours.
              iceSignals:_netDbg.iceTx|0, iceBatches:_netDbg.iceBat|0, srvQueueMs:_netDbg.qMs|0,
              srvQueueFlight:_netQ.flight|0, selfStacked:netSelfStacked(),
-             pace:{ hold:_netPace.hold, roster:_netFrHello ? 'hello' : 'friend' },
+             pace:{ hold:_netPace.hold },
              flightMax:_netFlightMax,
              counts:_netCounts };
 }
@@ -1038,20 +1037,8 @@ let _netFriendsPlaying = {};
 // same way ours does, i.e. the people in this room. Asked for only while a screen that
 // shows them is open.
 let _netTourneys = [];
-// THE ONE LANDING PLACE for the announce, whichever request brought it -- the hello
-// or the poll's tl. The tournament screens read the list as a list of rooms; an
-// EVENT PAGE reads it as NEWS, because an event's open lobbies are served to its
-// members regardless of network, and that is the only thing that tells a page
-// already on screen that a tournament has opened.
-function _netTtApply(v){
-    _netTourneys = Array.isArray(v) ? v : [];
-    eventTourneySeen(_netTourneys);
-}
-// Who wants it. The lobby lists it; the event page needs it as news and rides the
-// poll it is already sending for `ev`, so it costs no request of its own.
-function _netTlWant(){
-    return phase === 'tourneyLobby' || eventTlWant();
-}
+// THE ONE LANDING PLACE for the announce, whichever request brought it.
+function _netTtApply(v){ _netTourneys = Array.isArray(v) ? v : []; }
 // ---- presence, as the server serves it: a cursor and deltas ----
 // The cursor is the server's `friends_at`, never our clock. 0 = "I know nothing": every
 // presence screen opens on it, so its first answer carries every accepted friend. A delta
@@ -1120,7 +1107,7 @@ function netFriendName(id){ return _netFriendNames[id] || null; }
 // know either is due, so it can never be its job to ask -- which is why they ride
 // EVERY poll answer with a body as well as every hello, and why a client on a screen
 // holding a poll can stop beating without going deaf to them.
-// A 204 is a body-less answer we synthesise as {ok,signals} (see _netGet), so `api` is
+// A 204 is a body-less answer we synthesise as {ok,signals} (see _netRead), so `api` is
 // absent there: leave the latch alone rather than reading its absence as a rollback.
 function _netSrvSays(r){
     if(!r || typeof r !== 'object') return;
@@ -1191,7 +1178,7 @@ async function _netHello(){
     if(nets.length) body.nets = nets;
     // auto_accept: presenting our QR / being on the add-friend screen IS the
     // consent, so the server accepts incoming friend requests immediately (the
-    // contract mechanism; complements the client-side QR accept). Expires ~60s.
+    // contract mechanism; complements the client-side QR accept). Expires by itself.
     if(phase === 'myId' || phase === 'friends' || Date.now() - _netMyIdAt < 60000) body.auto_accept = true;
     // REPORT what is true, never what was asked: the admin view tells an instruction
     // the client has not picked up yet ('pending') from a client that turned debug on
@@ -1204,6 +1191,7 @@ async function _netHello(){
     const t0 = performance.now();
     const r = await _netPost('/api/hello.php', body, true);
     _netHelloBusy = false;
+    if(body.id !== getPlayerId()){ netIdentityChanged(); return; }   // the identity moved while this was out: the answer is somebody else's
     if(r){ _netDbg.rtt = performance.now() - t0; if(r.now) _netDbg.srvOfs = r.now + _netDbg.rtt/2 - Date.now(); }   // now = server PTS in ms
     // Undelivered signals expire server-side at the signal TTL; we bail well before that
     // (NET_INVITE_STALE_MS): a sent invite -> NO ANSWER, a received dialog clears.
@@ -1213,11 +1201,9 @@ async function _netHello(){
     if(!r){ _netSrvErr = !_netIdRefused; _uiDirty = true; return; }   // a refused token stopped the wire; that is not the server being down
     if(body.duel_end && _netDuelEnd === body.duel_end) _netDuelEnd = '';   // answered: the end is on record
     _netSrvErr = false;
-    // The id is proven ours by this answer; and whatever token it carries is the one to keep --
-    // for the id this hello named: a RESET ID or a restore while it was in flight makes the
-    // answer somebody else's.
+    // The id is proven ours by this answer; and whatever token it carries is the one to keep.
     _netIdRefused = false;
-    if(typeof r.tok === 'string' && body.id === getPlayerId()) setCloudToken(r.tok);
+    if(typeof r.tok === 'string') setCloudToken(r.tok);
     _netPaceOf(r);   // whether we may still hold a worker while we wait
     // The session's FIRST item drain rides the first ANSWERED heartbeat rather than a
     // load-time timer: a fixed delay after load lands in the middle of the resume burst,
@@ -1231,10 +1217,8 @@ async function _netHello(){
     _netFrApply(r);   // the counters, and the presence delta where one was asked for
     if(body.tourneys) _netTtApply(r.tourneys);
     if(body.events) _netEvApply(r.events);
-    // FEATURE-DETECTED, never version-gated: the roster on hello answered once = it answers,
-    // and the periodic friend.php list stands down. It never answered = that call stays.
-    if(body.friends_list && Array.isArray(r.friends)){ _netFrHello = true; _netFrAdopt(r.friends, false); }
-    if(Array.isArray(r.blocked)) _netBlocked = r.blocked.filter(b => typeof b === 'string');   // feature-detected
+    if(body.friends_list && Array.isArray(r.friends)) _netFrAdopt(r.friends, false);
+    _netBlockedApply(r.blocked);
     // A name the server kept differently from the one sent (its word filter): adopt
     // it, so this screen shows what everyone else sees. Only ever answered when it changed.
     if(body.name && typeof r.name === 'string' && r.name !== body.name){ try{ localStorage.setItem('lastSName', r.name.slice(0, MAX_NAME)); }catch(e){} netNameChanged(); }
@@ -1249,10 +1233,6 @@ async function _netHello(){
 // DataChannel is the session). Gated on _netOk() -- offline clients never poll. ----
 let _netPollTick = 0;
 // Everything a screen HOLDING a poll needs rides the poll, no second request.
-// Two of the answers are FEATURE-DETECTED, never version-gated: the other route stands until
-// the poll has served the answer once, exactly as _netFrHello does for the roster on hello.
-let _netFrPoll = false;    // the poll serves `friends`: netFriendsEnter sends nothing beside it
-let _netTtPoll = false;    // the poll serves `tourneys`: the tournament lobby's 5 s hello stands down
 let _netFlWant = false;    // ask for the roster on the next poll (one-shot, armed by netFriendsEnter)
 let _netTlAt = 0;          // when the announce last came back: tl makes the server answer AT ONCE, so it rides a tick of its own
 const NET_TOURNEYS_MS = 5000;   // the tournament lobby's announce tick
@@ -1400,7 +1380,7 @@ async function _netPollOnce(){
     // auto-accept early stays hello's, and the window lapses on its own either way.
     const de = _netDuelEnd || '';
     const fl = _netFlWant;
-    const tl = _netTlWant() && Date.now() - _netTlAt >= NET_TOURNEYS_MS;
+    const tl = phase === 'tourneyLobby' && Date.now() - _netTlAt >= NET_TOURNEYS_MS;
     const ev = _netEvWant() && Date.now() - _netEvAt >= _netEvEvery();
     const aa = phase === 'myId' || phase === 'friends' || Date.now() - _netMyIdAt < 60000;
     if(de) body.de = de;
@@ -1419,10 +1399,8 @@ async function _netPollOnce(){
         // The end is applied server-side BEFORE the hold, so a 204 records it too -- and a
         // 204 is the answer we synthesise, which is why any answer at all clears it.
         if(de && _netDuelEnd === de) _netDuelEnd = '';
-        // Re-derived from the answer, never latched once: a server that stops serving one of
-        // these puts its fallback back, the same way _netSrvSays re-reads `api` on every answer.
-        if(fl){ _netFlWant = false; _netFrPoll = Array.isArray(r.friends); if(_netFrPoll) _netFrAdopt(r.friends, false); }
-        if(tl){ _netTlAt = Date.now(); _netTtPoll = Array.isArray(r.tourneys); if(_netTtPoll) _netTtApply(r.tourneys); }
+        if(fl){ _netFlWant = false; if(Array.isArray(r.friends)) _netFrAdopt(r.friends, false); _netBlockedApply(r.blocked); }
+        if(tl){ _netTlAt = Date.now(); _netTtApply(r.tourneys); }
         if(ev){ _netEvAt = Date.now(); _netEvApply(r.events); }
     }
     // The mailbox was down and is back. A push may have died in between (the server drops an
@@ -1456,7 +1434,7 @@ function _netTick(){
     _netPollTick++;
     if(!_netOk()) return;
     _netHsTick();
-    // A held poll answers within 8s; anything past 15s is a zombie (frozen tab,
+    // A held poll answers within NET_POLL_S; anything past 15s is a zombie (frozen tab,
     // dead socket). Cut it loose so the loop can breathe again.
     if(_netPollBusy && Date.now() - _netPollBusyAt > 15000) _netPollAbortNow();
     // A presence screen just opened by whatever route: read it whole (cursor 0).
@@ -1464,10 +1442,8 @@ function _netTick(){
     if(sub && !_netFrSub) _netFrSince = 0;
     _netFrSub = sub;
     // The lobby and friends screens refresh out of the poll they hold (fs): friend state,
-    // counters and hold ride its return. The tournament lobby joins them -- `tl` puts the
-    // announce on the same poll -- and this 5 s hello stands down the moment the poll has
-    // served the list once. It stays as the fallback for a poll that does not (feature-detected).
-    if(phase === 'tourneyLobby' && !_netTtPoll && _netPollTick % 5 === 0) _netHello();
+    // counters and hold ride its return. The tournament lobby joins them: `tl` puts the
+    // announce on the same poll.
     _netPollOnce();
 }
 
@@ -1512,7 +1488,7 @@ if(typeof document !== 'undefined' && document.addEventListener){
 }
 // Coming back online is the other network change worth re-gathering for, and the only one the
 // browser tells us about outright.
-if(typeof addEventListener === 'function') addEventListener('online', ()=>{ if(typeof netNetsRefresh === 'function') netNetsRefresh(true); });
+if(typeof addEventListener === 'function') addEventListener('online', ()=>netNetsRefresh(true));
 
 // ---- Unload: reload / tab close / browser quit. Every timeout we have is a JS
 // timer that dies with the page, so a leaving client can only be polite on the
@@ -1572,10 +1548,7 @@ async function netActionPost(path, action, extra){
 // ---- friendships (friend.php): relations exist only once the SERVER recorded
 // them -- the local list is just the UI seed. Adds run the request handshake,
 // removals reach the server (queued through localStorage when offline). ----
-let _netFr = { list:null, at:0, loading:false, sel:0, confirm:null, confirmSel:1, kind:'', report:false, msg:'' };   // confirm = the row dialog's id; kind + report say what it offers
-// Has a hello ever come back carrying the roster? Latched on the first one that does, and
-// never re-checked: this is a property of the server, not of a response.
-let _netFrHello = false;
+let _netFr = { list:null, loading:false, sel:0, confirm:null, confirmSel:1, kind:'', report:false, msg:'' };   // confirm = the row dialog's id; kind + report say what it offers
 let _netMyIdAt = 0;   // last moment the MY ID screen (our QR) was on display
 // Friendships that reached ACCEPTED at least once: an accepted id vanishing from
 // the authoritative server list means the PEER removed it -- mirror that locally.
@@ -1589,10 +1562,13 @@ let _netFrOk = (function(){ try{ return JSON.parse(localStorage.getItem('fok-sna
 let _netFrSent = (function(){ try{ return JSON.parse(localStorage.getItem('fok-snake-friend-sent')||'{}')||{}; }catch(e){ return {}; } })();
 function _netFrSentSave(){ try{ localStorage.setItem('fok-snake-friend-sent', JSON.stringify(_netFrSent)); }catch(e){} }
 function _netFrSentMark(id){ if(!_netFrSent[id]){ _netFrSent[id]=1; _netFrSentSave(); } }
-// A RESTORE re-asserts the player id out of the backup, so every marker we hold was
-// recorded against a DIFFERENT identity. Keeping them would silently suppress exactly the
-// requests the restored save needs. Cleared from _applyRestoredConfig (storage.js).
-function netFriendMarkersReset(){ _netFrOk = {}; _netFrSent = {}; _netFrOkSave(); _netFrSentSave(); }
+// A RESTORE and a RESET ID both move the player id (storage.js), so everything held about
+// the server's side of a friendship was recorded against a DIFFERENT identity. Kept, a marker
+// suppresses the request this id needs, or reads its empty roster as "the peer ended it".
+function netFriendMarkersReset(){
+    _netFrOk = {}; _netFrSent = {}; _netFrOkSave(); _netFrSentSave(); _netFrRmSave([]);
+    _netFr.list = null; _netBlocked = [];
+}
 function _netFrOkSave(){ try{ localStorage.setItem('fok-snake-friend-ok', JSON.stringify(_netFrOk)); }catch(e){} }
 function _netFrOkMark(id){ if(!_netFrOk[id]){ _netFrOk[id]=1; _netFrOkSave(); } }
 function _netFrOkClear(id){ if(_netFrOk[id]){ delete _netFrOk[id]; _netFrOkSave(); } }
@@ -1639,9 +1615,7 @@ function netFriendRequest(id){
     if(!_netOk() || _netFrOk[id] || _netFrSent[id] || netFriendBanned()) return null;
     if(_netFrRequested[id] && Date.now() - _netFrRequested[id] < 30000) return null;
     _netFrRequested[id] = Date.now();
-    const p = _netFriendApi('request', id, NET_BG_SOLO);
-    if(!p || !p.then) return null;
-    return p.then(r => {
+    return _netFriendApi('request', id, NET_BG_SOLO).then(r => {
         // Delivered: the server holds the row from here, whatever the peer does about it.
         if(r) _netFrSentMark(id);
         // 'accepted' = server auto-match (crossing requests, race-proof since
@@ -1688,14 +1662,8 @@ function netFriendsEnter(){
     _netFr.sel = 0; _netFr.confirm = null; _netFr.msg = '';
     netPresenceOpen();
     // The roster rides the poll this screen is about to hold anyway (`fl`), so nothing
-    // travels beside it -- the ask costs the request we were making regardless. Until the
-    // poll has served it once, the old route stands: the heartbeat where the server puts the
-    // roster on hello, friend.php where it does not. The migration friend.php runs has
-    // already happened once at startup, whichever route this screen takes.
+    // travels beside it -- the ask costs the request we were making regardless.
     _netFlWant = true;
-    if(_netFrPoll) return;
-    if(_netFrHello) _netHello();
-    else _netFrRefresh(true);
 }
 function _netFrRefresh(migrate){
     if(!_netOk() || _netFr.loading) return;
@@ -1717,7 +1685,7 @@ const NET_FR_MIG_MS = 1000;
 let _netFrMigQ = [], _netFrMigT = 0;
 function _netFrMigPush(id){ if(_netFrMigQ.indexOf(id) < 0) _netFrMigQ.push(id); _netFrMigArm(); }
 function _netFrMigArm(){
-    if(_netFrMigT || !_netFrMigQ.length || typeof setTimeout !== 'function') return;
+    if(_netFrMigT || !_netFrMigQ.length) return;
     _netFrMigT = setTimeout(function(){
         _netFrMigT = 0;
         const id = _netFrMigQ.shift();
@@ -1780,7 +1748,7 @@ function netFriendsLeave(){ netFriendsSeen(); phase = 'multiplayer'; }
 // holding anyway; the badge derives from the answer, never from the nudge.
 function netFriendsNudge(){ _netFlWant = true; }
 function _netFrAdopt(list, migrate){
-    _netFr.list = list; _netFr.at = Date.now();
+    _netFr.list = list;
     _netFrSeenLoad();
     if(!_netFrSeen) netFriendsSeen();
     const seen = {};
@@ -1827,8 +1795,7 @@ function _netFrDrop(id){   // the local half of a removal: the server side is th
 function _netFrRemove(id){
     _netFrDrop(id);
     _netFr.msg = 'REMOVED ' + (netFriendName(id) || fmtFriendId(id));
-    const done = _netFriendApi('remove', id, true);
-    if(done && done.then) done.then(r => { if(!r){ const q=_netFrRmQueue(); if(q.indexOf(id) < 0){ q.push(id); _netFrRmSave(q); } } });
+    _netFriendApi('remove', id, true).then(r => { if(!r){ const q=_netFrRmQueue(); if(q.indexOf(id) < 0){ q.push(id); _netFrRmSave(q); } } });
     _uiDirty = true;
 }
 function _netFrFlushRemovals(){
@@ -1847,13 +1814,14 @@ function _netFrRows(){
     return rows;
 }
 // ---- block + report ----
-// The blocked list is the server's: hello answers `blocked` (feature-detected) and what is
-// held here is that answer with this device's own verbs applied, so a row changes the moment
+// The blocked list is the server's: it rides beside the roster (hello, the poll's `fl`) and
+// what is held here is that answer with this device's own verbs applied, so a row changes the moment
 // the server said ok. A blocked pair exchanges nothing: the server drops their signals, never
 // pairs them and answers a friend request as if sent. Both lists draw on the FRIENDS screen,
 // and the last opponent gets a row there too, so a stranger the seek paired can be blocked or
 // reported after the match.
 let _netBlocked = [];
+function _netBlockedApply(v){ if(Array.isArray(v)) _netBlocked = v.filter(b => typeof b === 'string'); }
 let _netLastPeer = '';
 const _FR_REASONS = [['BAD NAME','name'], ['ABUSE','abuse'], ['CHEATING','cheat'], ['OTHER','other']];
 // The row dialog: what A offers on a row of this kind, CANCEL last and preselected.

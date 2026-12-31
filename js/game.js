@@ -109,7 +109,6 @@ try {
 } catch(e) {}
 let inviteSel = 0, _inviteMsg = '', _inviteMsgAt = 0;
 let _myIdBack = 'multiplayer';   // where the MY ID screen returns to (1vs1 menu or SETTINGS > USER)
-if(cfg.wornItems === null){ cfg.wornItems = Object.assign({}, cfg.shopItems||{}); saveCfg(); }
 Snd.musicSetVolume((cfg.volume==null?1:cfg.volume));
 Snd.sfxSetVolume((cfg.sfxVol==null?0.5:cfg.sfxVol));
 function applyHandedness() { document.body.classList.toggle('lefty', cfg.handed === 1); }

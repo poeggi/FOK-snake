@@ -75,8 +75,11 @@ const HOOKS = `
   globalThis.__frMsg = ()=>_netFr.msg;
   globalThis.__addFriend = (id)=>addFriend(id);
   globalThis.__friends = ()=>getFriends();
+  globalThis.__adopt = (l)=>_netFrAdopt(l, false);
+  globalThis.__cfg = ()=>cfg;
   globalThis.__setLastPeer = (id)=>{ _netLastPeer = id; };
   globalThis.__blocked = ()=>_netBlocked;
+  globalThis.__pollFl = ()=>{ phase = 'friends'; _netFlWant = true; _netPollBusy = false; const p = _netPollOnce(); phase = 'menu'; return p; };
   globalThis.__name = ()=>getPlayerName();
   globalThis.__setName = (n)=>{ localStorage.setItem('lastSName', n); netNameChanged(); };
   phase = 'menu'; inGame = false;
@@ -265,8 +268,9 @@ try {
         eq(id === was, false, 'a new id');
         eq(S.__refused(), false, 'the refusal is cleared');
         await new Promise(res => setTimeout(res, 0));
-        const h = one(S.__take(), 'the hello');
-        eq(h.path, '/api/hello.php', 'a hello went out');
+        const reqs = S.__take(), h = reqs[0];
+        eq(h.path, '/api/hello.php', 'the hello goes first: nothing else names an id it has not bound');
+        eq(reqs.slice(1).map(r => r.body.action).join(' '), 'list', 'then the friends are asked again');
         eq(h.body.id, id, 'for the new id');
         eq(h.body.tok, null, 'with no token');
         eq(S.__tok(), TOK2, 'and the minted one was stored');
@@ -340,6 +344,8 @@ try {
         eq(S.__dataMsg(), 'ID BOUND TO ANOTHER DEVICE', 'the same message');
         S.__fresh();
         S.__reply = (p) => (p === '/api/account.php' ? { status:200, json:{ ok:true } } : { status:200, json:{ ok:true, api:'4.23', tok: TOK2 } });
+        S.__addFriend('dddd1111');
+        await new Promise(res => setTimeout(res, 0)); S.__take();   // the add sends its request; not under test
         eq(await S.__delete(), true, 'deleted');
         await new Promise(res => setTimeout(res, 0));
         const reqs = S.__take();
@@ -350,7 +356,32 @@ try {
         eq(h.body.id + ' ' + h.body.tok, S.__me() + ' null', 'for the new id, with no token');
         eq(S.__tok(), TOK2, 'and the minted one was stored');
         eq(S.__dataMsg().indexOf('DATA DELETED'), 0, 'said so');
+        eq(S.__friends().length, 0, 'and the friends list went with the data');
         S.__reply = null;
+    });
+
+    await check('RESET ID keeps the friends and takes the old id\'s items and queues along', async () => {
+        S.__setTok(TOK); S.__fresh(); S.__take();
+        S.__reply = () => ({ status:200, json:{ ok:true, api:'5.0' } });
+        S.__addFriend('aaaa1111');
+        S.__adopt([{ id:'aaaa1111', state:'accepted' }]);   // the old id's roster called it accepted
+        const c = S.__cfg();
+        c.shopItems = { crown:true, donate:true }; c.wornItems = { crown:true }; c.itemReg = { crown:{ uid:'c'.repeat(32), seq:0 } };
+        c.mintQ = [{ id:'halo', origin:'shop', at:1 }]; c.claimQ = [{ uid:'d'.repeat(32), at:1 }];
+        S.__resetId();
+        await new Promise(res => setTimeout(res, 0));
+        S.__adopt([]);                                       // the new id has no friendship yet
+        eq(S.__friends().join(','), 'aaaa1111', 'an empty roster of a NEW id ends no friendship');
+        eq(JSON.stringify([c.shopItems, c.wornItems, c.itemReg, c.mintQ, c.claimQ]), '[{"donate":true},{},{},[],[]]', 'nothing of the old id is left to deliver');
+        S.__take(); S.__reply = null;
+    });
+
+    await check('the blocked list rides the poll beside the roster', async () => {
+        S.__setTok(TOK); S.__fresh(); S.__take();
+        S.__reply = () => ({ status:200, json:{ ok:true, api:'5.0', signals:[], friends:[], blocked:['deadbeef'] } });
+        await S.__pollFl();
+        eq(S.__blocked().join(','), 'deadbeef', 'the FRIENDS screen shows it after a reload');
+        S.__take(); S.__reply = null;
     });
 
     // ---- block, report, the blocked list, a masked name (API 4.23) --------------------
@@ -451,7 +482,9 @@ try {
         S.__setTok(TOK);
         eq(S.__restore(d3), true, 'restore of our own id without tok');
         eq(S.__tok(), TOK, 'the token here stands');
-        const d4 = { v:1, hs:'[]' };                  // a file from before ids: names none, moves none
+        const d4 = { v:1, hs:'[]' };                  // a file naming no id moves none
+        eq(S.__restore(d4), false, 'a file without a checksum is refused');
+        d4.crc = S.__sumOf(d4);
         eq(S.__restore(d4), true, 'restore of a file naming no id');
         eq(S.__me(), '00c0ffee', 'the id stays');
         eq(S.__tok(), TOK, 'and so does the token');

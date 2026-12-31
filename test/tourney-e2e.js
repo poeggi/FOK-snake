@@ -643,7 +643,6 @@ async function passBreak(opts){
     // A tournament somebody won must never read as one that voided.
     let blind = 0;
     while(blind === fin.ia || blind === fin.ib) blind++;
-    srv.T.quiet = true;
     await finish(fin, { win:0, score:[11, 8], miss:blind });
     rows.push('9 knockouts: ko1.1 at 2 hearts on level 2 and the final at 3 hearts on level 3, '
               + 'both dressed from the sheet');
@@ -670,7 +669,6 @@ async function passBreak(opts){
         // picture and stepping off the screen are the same press.
         A(r.length === 1 && r[0].t === 'DONE', '10: a finished tournament offers ' + r.map(x => x.t).join('/'));
     }
-    srv.T.quiet = false;
     C[0].pick('DONE');
     A(C[0].tt() === null && C[0].phase() === 'multiplayer', '10: DONE did not let go of the finished tournament');
     rows.push('10 podium: ' + NAMES[idx(champ)] + ' took it, all six landed on the podium screen '

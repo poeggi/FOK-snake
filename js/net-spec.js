@@ -105,7 +105,6 @@ let _spRs = null;       // newest checkpoint 'rs' envelope
 let _spBuf = [];        // envelopes since _spRs, for a late joiner
 let _spQ = [];          // pre-boot buffer (see the boot-delay note in the header)
 let _spBootT = null;    // the pending boot timer
-let _spRole = '';       // '' | 'feeder' | 'primary' | 'secondary'
 let _spTid = '', _spNid = '';
 let _spGrant = {};      // peer id -> ms when we authorised it to open a spectator link
 let _spWant = [];       // MY outstanding watch requests: [{to, at, last, heard, sparse}] -- a secondary asks BOTH primaries
@@ -116,8 +115,8 @@ let _spOkAt = 0;        // when we last answered 'ok' -- an offer is owed to us 
 let _spBootTry = 0;     // boots deferred waiting for the shared clock
 let _spT = null;        // the 250ms housekeeping timer
 let _spSrc = '';        // peer id of the link currently feeding me
-let _spLostAt = 0;
-let _spOrphanG = -1;    // generation the server was last told we had run out of sources in      // when the feed first fell silent (the terminal deadline runs off this)
+let _spLostAt = 0;      // when the feed first fell silent (the terminal deadline runs off this)
+let _spOrphanG = -1;    // generation the server was last told we had run out of sources in
 let _spCkptAt = 0;
 let _spCkptReq = null;  // the checkpoint the worker is minting: {n, at} -- the stream is HELD behind it (_spCkpt)
 let _spFeedAt = 0;      // wall time of the last envelope that reached me
@@ -194,6 +193,7 @@ function _spWantKeep(w){
 }
 // A WORD FROM THE PEER, of any kind: it is there, so the next ladder to it may be dense.
 function _spHeard(peer){ delete _spSilent[peer]; }
+// No `|0` on a grant: a wall-clock ms does not fit in an int32, every grant would read stale.
 function _spGrantOk(peer){ const g = _spGrant[peer] || 0; return !!g && _spNow() - g <= SPEC_GRANT_MS; }
 // Have we got a timeline to hand out? A feeder builds one from its live session; a relaying
 // primary hands on the context it was given. Room is deliberately NOT part of it -- the two
@@ -296,8 +296,7 @@ function specStatus(){
 }
 // Is somebody in the middle of reaching us? EVERY LEG OF THE WATCH HANDSHAKE IS A SIGNAL --
 // the ask, the offer, the answer, the ICE behind them -- and the node being asked is by
-// definition a node in a match, which polls the mailbox at a fifth of the usual rate inside
-// a tournament and not at all outside one. Three legs at that cadence outlive the ask itself
+// definition a node in a match, which polls the mailbox at a fifth of the usual rate. Three legs at that cadence outlive the ask itself
 // (SPEC_ASK_TTL_MS), so the feed never starts: the watcher sits on CONNECTING for the whole
 // match while the two players play it, with nothing wrong at either end for any ladder to
 // find. _netPollDue reads this and goes back to 1 Hz for as long as it is true.
@@ -319,8 +318,7 @@ function _spIceOut(l, cand){
 }
 function _spMkPc(peer, arr, kind){
     const pc = new RTCPeerConnection(netRtcConfig());   // the player's TURN credential serves its spectator links too
-    const l = { peer, pc, dc:null, rdOk:false, iceQ:[], sub:false, kind, dead:false,
-                openAt:0, lastAt:_spNow(), live:false };
+    const l = { peer, pc, dc:null, rdOk:false, iceQ:[], sub:false, kind, dead:false };
     // A fresh pc gathers afresh, so whatever is still buffered for this peer belongs to a
     // connection that no longer exists.
     _netIceTxReset(peer);
@@ -335,8 +333,8 @@ function _spMkPc(peer, arr, kind){
     return l;
 }
 function _spWire(l, onMsg){
-    l.dc.onopen = () => { l.openAt = _spNow(); l.lastAt = _spNow(); if(l.kind === 'out') _spServeOpen(l); };
-    l.dc.onmessage = e => { l.lastAt = _spNow(); onMsg(l, String(e.data)); };
+    l.dc.onopen = () => { if(l.kind === 'out') _spServeOpen(l); };
+    l.dc.onmessage = e => onMsg(l, String(e.data));
     l.dc.onclose = () => { if(l.kind === 'in') _spFeedGone(l.peer); };
 }
 // A link's pc is built on the TURN credential (net-api.js netRtcConfig), and a node holding
@@ -384,10 +382,7 @@ async function _spAnswer(peer, d){
     if(!_spRtcOk() || !d || !d.sdp) return;
     // Only a peer we granted may open a link, and only while the grant is fresh.
     // Without this, any id could make a player fan a channel out mid-match.
-    // `|0` here would be a silent disaster: a wall-clock ms does not fit in an int32,
-    // so every grant would read as stale and no spectator link would ever open.
-    const g = _spGrant[peer] || 0;
-    if(!g || _spNow() - g > SPEC_GRANT_MS) return;
+    if(!_spGrantOk(peer)) return;
     if(!_spFind(_spOut, peer) && !_spRoomNow(peer)) return;
     if(_spWait[peer]){ _spWait[peer].d = d; return; }
     const w = _netTurnReady();
@@ -416,12 +411,12 @@ async function _spAnswer(peer, d){
 function _spIceFlush(l){
     if(!l.iceQ.length) return;
     const q = l.iceQ; l.iceQ = [];
-    for(const c of q){ try{ l.pc.addIceCandidate(c).catch(()=>{}); }catch(e){} }
+    for(const c of q){ try{ l.pc.addIceCandidate(c).catch(_netIceErr); }catch(e){} }
 }
 function _spIceAdd(l, c){
     if(!l || !l.pc || !c || netTurnRefused(c)) return;
     if(!l.rdOk){ l.iceQ.push(c); return; }
-    try{ l.pc.addIceCandidate(c).catch(()=>{}); }catch(e){}
+    try{ l.pc.addIceCandidate(c).catch(_netIceErr); }catch(e){}
 }
 // Routed here from _netOnSignal BEFORE the duel's own offer/answer/ice cases: a
 // spectator link must never be mistaken for a reconnect of the match.
@@ -481,7 +476,7 @@ function _spOnWatch(from, d){
         // The asker takes the first as its feed and the rest as warm standbys, which
         // is what makes a primary's death cost one flag instead of a fresh connect.
         const alts = _spAlts();
-        _spWatchSig(from, 'no', { alt:(alts.length ? alts[0] : ''), alts });
+        _spWatchSig(from, 'no', { alts });
         return;
     }
     if(k === 'ok'){
@@ -492,7 +487,7 @@ function _spOnWatch(from, d){
     if(k === 'no'){
         const w = _spWantDrop(from);
         if(!w) return;
-        const list = Array.isArray(d.alts) ? d.alts : [d.alt];
+        const list = Array.isArray(d.alts) ? d.alts : [];
         const alts = [];
         for(const a of list){
             const v = String(a || '');
@@ -515,7 +510,6 @@ function _spOnWatch(from, d){
         _spSeq = 0;
         _spDbg.gen++;
         _spGrant[from] = _spNow();
-        _spRole = 'feeder';
         _spRs = null; _spBuf = []; _spCkptAt = 0; _spCkptReq = null;   // the new generation starts on a fresh checkpoint
         _spWatchSig(from, 'ok');
         _spArm();
@@ -523,7 +517,7 @@ function _spOnWatch(from, d){
 }
 // Pre-authorise the peers a tournament roles sheet says will connect to us, so the
 // watch round trip is skipped entirely on the assigned path (the sheet IS the
-// introduction). Phase E calls this on every roles / roles-patch signal.
+// introduction). tourney.js calls this on every roles / roles-patch signal.
 function specGrant(ids){
     const now = _spNow();
     for(const id of (ids || [])) if(/^[0-9a-f]{8}$/.test(String(id))) _spGrant[String(id)] = now;
@@ -576,11 +570,11 @@ function _spCtxBuild(){
     // downstream adds its own on boot and at every boundary; a carried one would count twice.
     if(_spOn){
         if(!_spCtx) return null;
-        const ls = (typeof _netSess !== 'undefined') ? _netSess : null;
+        const ls = _netSess;
         const live = (ls && ls.game) ? { ep:_netMyEpoch(), startPts:(ls.startPts || 0) - netSpecBias() } : {};
         return Object.assign({}, _spCtx, { hops:(_spCtx.hops | 0) + 1, g:_spGen | 0, lvl:_duelLvl(level) }, live);
     }
-    const s = (typeof _netSess !== 'undefined') ? _netSess : null;
+    const s = _netSess;
     if(!s || !s.game || !inGame) return null;
     const host = netMyIndex() === 0;
     // pids in PLAYER-INDEX order. A primary needs them to reach the OTHER player when its
@@ -589,7 +583,7 @@ function _spCtxBuild(){
     const me = getPlayerId();
     return { t:'sctx', g:_spGen | 0, hops:1, pids:(host ? [me, s.peer] : [s.peer, me]),
              seed:s.seed >>> 0, startPts:s.startPts || 0, ep:_netMyEpoch(),
-             hm:s.hearts, stakes:!!s.stakes, lvl:_duelLvl(level),
+             hm:s.hearts, lvl:_duelLvl(level),
              ws:_duelWsLists(host), names:netPlayerNames(), look:netDuelLook() };
 }
 // One envelope. `p` is the AUTHOR's player index -- explicit, because a spectator
@@ -635,10 +629,7 @@ function _spTapIn(m){
 // A relaying primary forwards verbatim: same generation, same sequence, so a
 // secondary dual-connected to both primaries dedups the overlap for free.
 function _spRelay(env){
-    if(!_spOut.length) return;
-    _spBuf.push(env);
-    if(_spBuf.length > SPEC_BUF_MAX) _spBuf.shift();
-    if(!_spCkptReq) _spFan(env);   // held behind the checkpoint being minted (_spCkpt)
+    if(_spOut.length) _spPush(env);
 }
 // A fresh link asks for the stream; we answer with the whole bootstrap in order.
 // A warm STANDBY unsubscribes right after (ssub 0): a secondary's second
@@ -759,7 +750,6 @@ function _spOnFeedMsg(l, txt){
     }
     if(d.t === 'sctx'){ _spOnCtx(l, d); return; }
     if(d.t !== 'sp') return;
-    l.live = true;
     // ONLY THE LINK WE SUBSCRIBED TO FEEDS US. A warm standby was told to go silent, so
     // anything still arriving on it is in flight from before that ssub -- and once our source
     // has changed, it is in flight from a DIFFERENT sequence line, where its numbers mean
@@ -846,7 +836,6 @@ function _spOnCtx(l, ctx){
     _spCtx = ctx;
     _spGen = ctx.g | 0;
     _spHops = Math.max(1, ctx.hops | 0);
-    _spRole = _spHops > 1 ? 'secondary' : 'primary';
     _spQ = [];
     // Boot DELIBERATELY LATE by exactly the offset this node runs at (see the header):
     // the sim then settles onto its offset target from BELOW, which is the only
@@ -924,7 +913,7 @@ function specStop(msg){
     _spWant = []; _spAsk = []; _spQ = []; _spRs = null; _spBuf = []; _spCkptReq = null;
     if(_spBootT != null){ clearTimeout(_spBootT); _spBootT = null; }
     const was = _spOn;
-    _spOn = false; _spCtx = null; _spRole = ''; _spSeen = -1; _spLine = ''; _spFeedAt = 0; _spLostAt = 0; _spSrc = ''; _spOrphanG = -1;
+    _spOn = false; _spCtx = null; _spSeen = -1; _spLine = ''; _spFeedAt = 0; _spLostAt = 0; _spSrc = ''; _spOrphanG = -1;
     _spDisarm();
     if(was) _netSessionEnd(msg || 'STOPPED WATCHING');
 }
@@ -949,7 +938,7 @@ function _spFeedGone(peer){
     _spDrop(_spIn, peer);
     if(!_spOn) return;
     for(const l of _spIn){
-        if(l.dc && l.dc.readyState === 'open'){ _spSend(l, { t:'ssub', on:1 }); l.sub = true; _spFeedAt = _spNow(); return; }
+        if(l.dc && l.dc.readyState === 'open'){ _spSend(l, { t:'ssub', on:1 }); l.sub = true; _spSrc = l.peer; _spFeedAt = _spNow(); return; }
     }
     const now = _spNow();
     if(!_spLostAt) _spLostAt = now;

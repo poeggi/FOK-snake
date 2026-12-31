@@ -15,11 +15,6 @@
 // config fire a burst of requests. A member learns it was removed by the event
 // no longer being in the `events` list.
 //
-// FEATURE-DETECTED, never version-gated: we ask for the field and use it if the
-// answer carries it. Against a server with no events at all every call 404s and
-// the menu entry simply never appears, which is the same thing as not being in
-// an event.
-//
 // An event TOURNAMENT is an ordinary tournament (tourney.js, unchanged): `eid`
 // is a tag on it and a membership check on the way in, nothing more. The event
 // MONITOR is an ordinary SPECTATOR (net-spec.js, unchanged): it asks a player
@@ -29,11 +24,8 @@
 
 // ---- constants -------------------------------------------------------------
 // The pass answer states its own step and validity (they are admin-configurable
-// server-side), so nothing here hard-codes 20 and 30. These are the fallbacks
-// for an answer that omits them (the server's defaults: a code is on screen for
-// 20 s and opens the door for 30), and the bounds that keep a wrong number from
-// turning the QR screen into a request loop.
-const EV_STEP_MS_DEF = 20000, EV_VALID_MS_DEF = 30000;
+// server-side). These bounds keep a wrong number from turning the QR screen into a
+// request loop.
 const EV_STEP_MS_MIN = 2000, EV_STEP_MS_MAX = 120000;
 
 // ---- state -----------------------------------------------------------------
@@ -64,9 +56,8 @@ function eventScreen(){ return !!_EV_SCREENS[phase]; }
 // ...and MULTIPLAYER wants the list without being one, because that is the screen the
 // entry appears on.
 function _netEvWant(){ return phase === 'multiplayer' || eventScreen(); }
-// THE one landing place, whichever request brought it. An answer WITHOUT the key
-// is a server that does not serve events, or a 204 that carries nothing at all --
-// neither is an empty roster, so the list stands. An EMPTY ARRAY is the real
+// THE one landing place, whichever request brought it. A 204 carries nothing at all,
+// which is no empty roster, so the list stands. An EMPTY ARRAY is the real
 // answer for "you are in none", and that is how a removed member finds out.
 function _netEvApply(v){
     if(!Array.isArray(v)) return;
@@ -86,7 +77,6 @@ function eventAny(){ return _evList.length > 0; }
 // same stamp, same sound, same band on screen. All this adds is `bad`, which the
 // event page reads to colour it.
 function _evMsg(m, bad){ uiMsg(_evUi, m, bad ? 'fail' : ''); _evUi.bad = !!bad; }
-function _evOk(){ return _netOk(); }
 
 // ---- the endpoint ----------------------------------------------------------
 // event.php is the same shape of endpoint as tournament.php and goes out through
@@ -134,7 +124,7 @@ function _evJoinFail(r){
 // again answers what the first one did, achievement included.
 async function eventJoin(code){
     if(_evUi.busy) return false;
-    if(!_evOk()){ _evMsg('EVENTS NEED A NETWORK', true); return false; }
+    if(!_netOk()){ _evMsg('EVENTS NEED A NETWORK', true); return false; }
     _evUi.busy = true; _evMsg('JOINING...');
     const r = await _evPostJoin(String(code || '').toUpperCase());
     _evUi.busy = false;
@@ -187,7 +177,6 @@ function _evAdopt(o){
 // -- an event before its start is `upcoming`, a member row before approval is
 // `pending`, and they meet in one answer.
 function _evYou(){ return (_ev && _ev.you && String(_ev.you.state)) || ''; }
-function eventYou(){ return _evYou(); }
 function eventIsOrganizer(){ return !!(_ev && _ev.you && _ev.you.organizer); }
 function eventIsMember(){ return _evYou() === 'member'; }
 
@@ -200,7 +189,7 @@ function eventState(e){
     if(!e) return '';
     const mode = String(e.state || '');
     if(mode === 'ended') return 'ended';
-    const now = _evNow();
+    const now = netPts();
     if(now == null) return mode;                        // no synced clock: take the server's word
     if(e.ends != null && now >= +e.ends) return 'ended';
     if(mode === 'paused') return 'paused';
@@ -240,21 +229,15 @@ function eventListTag(e){
     if(st === 'active')   return ['LIVE', '#7fff7f'];
     return ['', '#888'];
 }
-// The server clock, which is what starts/ends are stated against. netPts() is
-// the synced reading; without one there is nothing to derive against and the
-// mode the server named stands.
-function _evNow(){
-    const p = netPts();
-    return p != null ? p : null;
-}
-
 // ---- reading it ------------------------------------------------------------
 // The page's own read, and the ONLY place the page's picture comes from. Called
 // on every open and on every `event` signal that says something moved -- never
 // on a timer, because nothing here changes without something happening.
 async function eventRead(){
-    if(!_evEid || !_evOk()) return false;
+    if(!_evEid || !_netOk()) return false;
+    const eid = _evEid;
     const r = await _evPost('state');
+    if(eid !== _evEid) return false;   // the page moved on while this was out
     if(!r.json){
         // Gone means gone: removed, banned, or an event that was purged. Drop the
         // page rather than leave a picture of a room we are not in any more.
@@ -369,14 +352,11 @@ function eventsEnter(){
 }
 // THE DOOR into events, and the one place a parked deep link is spent. It waits
 // for the hello for the same reason the tournament link does: the answer needs a
-// network, and an unanswered hello reads exactly like a server with no events.
+// network.
 function eventEnter(){
     _evUi.sel = 0; _evUi.msg = '';
     // THE PHASE IS SET HERE, and it has to be: this is reached from the menu as
-    // well as from the boot hash. The boot path happens to set it first (the
-    // splash exit picks its own destination), which is exactly what hid this --
-    // from the MULTIPLAYER row the whole function ran and the screen never moved,
-    // so the entry looked dead on every device.
+    // well as from the boot hash, and only the boot path sets it first.
     phase = 'eventPage';
     const spend = () => {
         const l = _eventLink;
@@ -423,9 +403,8 @@ function eventRows(){
     // the wall shows anyway. It is not a member: no roster, no tournament, no
     // leaving, and the server refuses all of it with `monitor only`.
     //
-    // Returning an EMPTY list here, which is what this did first, left the one
-    // account that most needs the row unable to reach it: an operator names a TV as
-    // the monitor, the TV opens the event, and the page has nothing on it at all.
+    // An EMPTY list here would leave the one account that most needs the row unable
+    // to reach it: an operator names a TV as the monitor, and the TV opens the event.
     if(_evYou() === 'monitor'){
         if(eventMonitorOffered(e)) rows.push({ t:'EVENT MONITOR', go:'monitor' });
         if(st === 'active') rows.push({ t:'SHOW EVENT QR', go:'pass' });
@@ -485,7 +464,7 @@ function eventRows(){
 // own optimistic answer -- the server is the truth about the room, and a verb
 // that half-worked would otherwise leave the page saying it fully did.
 async function _evVerb(action, extra, working){
-    if(_evUi.busy || !_evOk()) return false;
+    if(_evUi.busy || !_netOk()) return false;
     _evUi.busy = true; _evMsg(working || 'WORKING...');
     const r = await _evPost(action, extra);
     _evUi.busy = false;
@@ -515,7 +494,7 @@ function eventAccess(){
 // row goes and the person may scan again -- leaving is not a resignation somebody
 // processes. The list carries the disappearance; there is nothing local to clear.
 async function eventLeave(){
-    if(_evUi.busy || !_evOk()) return false;
+    if(_evUi.busy || !_netOk()) return false;
     _evUi.busy = true; _evMsg('LEAVING...');
     const r = await _evPost('leave');
     _evUi.busy = false;
@@ -565,7 +544,7 @@ async function eventMembersEnter(){
     return eventMembersRead();
 }
 async function eventMembersRead(){
-    if(!_evEid || !_evOk()) return false;
+    if(!_evEid || !_netOk()) return false;
     const r = await _evPost('members');
     if(!r.json){
         if(r.status === 403 || r.status === 404){ _evMem = []; _evMsg('YOU CANNOT SEE THIS ROSTER', true); }
@@ -586,7 +565,7 @@ function eventMembersLeave(){
 // APPROVES, never adds -- a peer with no row is a 404, and there is no screen
 // here that could produce one.
 async function eventRoster(peer, set){
-    if(_evUi.busy || !_evOk()) return false;
+    if(_evUi.busy || !_netOk()) return false;
     _evUi.busy = true; _evMsg('...');
     const r = await _evPost('roster', { peer:String(peer), set:String(set) });
     _evUi.busy = false;
@@ -695,16 +674,10 @@ const EV_PASS_RETRY_MS = 30000;
 function eventPassView(){ return _evPass; }
 // step and valid are ADMIN-CONFIGURABLE and ride the answer, so nothing here
 // hard-codes 20 and 30. The bounds are not a second opinion on the server's
-// numbers -- they are what stops a wrong or missing one turning this screen into
+// numbers -- they are what stops a wrong one turning this screen into
 // a request loop.
-function _evPassStep(){
-    const ms = _evPass && _evPass.step != null ? +_evPass.step * 1000 : EV_STEP_MS_DEF;
-    return Math.max(EV_STEP_MS_MIN, Math.min(EV_STEP_MS_MAX, ms || EV_STEP_MS_DEF));
-}
-function _evPassValid(){
-    const ms = _evPass && _evPass.valid != null ? +_evPass.valid * 1000 : EV_VALID_MS_DEF;
-    return Math.max(_evPassStep(), Math.min(EV_STEP_MS_MAX * 2, ms || EV_VALID_MS_DEF));
-}
+function _evPassStep(){ return Math.max(EV_STEP_MS_MIN, Math.min(EV_STEP_MS_MAX, +_evPass.step * 1000 || 0)); }
+function _evPassValid(){ return Math.max(_evPassStep(), Math.min(EV_STEP_MS_MAX * 2, +_evPass.valid * 1000 || 0)); }
 // THE SLOT ON SCREEN: the NEWEST one that has begun. The windows overlap on
 // purpose -- a code stays valid past its step (30 s on a 20 s step: 10 s of
 // grace), so one already read off a screen still opens the door while the
@@ -712,7 +685,7 @@ function _evPassValid(){
 // longer left to live.
 function eventPassSlot(now){
     if(!_evPass || !_evPass.slots || !_evPass.slots.length) return null;
-    if(now == null) now = _evNow();
+    if(now == null) now = netPts();
     if(now == null) return null;
     let best = null;
     for(const s of _evPass.slots) if(+s.at <= now && (!best || +s.at > +best.at)) best = s;
@@ -728,7 +701,7 @@ function eventPassSlot(now){
 function eventPassLeft(now){
     const s = eventPassSlot(now);
     if(!s) return 0;
-    if(now == null) now = _evNow();
+    if(now == null) now = netPts();
     return Math.max(0, Math.min(1, 1 - (now - +s.at) / _evPassStep()));
 }
 // EVERY OTHER SLOT IS THE WALL'S: the idle monitor shows the even slots for their
@@ -738,7 +711,7 @@ function eventPassLeft(now){
 // joins the same schedule.
 function eventPassTurn(s){ return Math.floor(+s.at / _evPassStep()) % 2 === 0; }
 async function eventPassRead(){
-    if(_evPassBusy || !_evEid || !_evOk()) return false;
+    if(_evPassBusy || !_evEid || !_netOk()) return false;
     _evPassBusy = true;
     const r = await _evPost('pass');
     _evPassBusy = false;
@@ -776,7 +749,7 @@ function _evPassArm(){
 // what they were handed out for.
 function _evPassTick(){
     if(!_evPassWanted()){ eventPassLeave(); return; }
-    const now = _evNow();
+    const now = netPts();
     if(now == null || _evPassBusy) return;
     // A refusal is not asked again every second: the event is not live, or this
     // row holds no pass, and neither changes within the tick.
@@ -814,10 +787,6 @@ function eventDay(secs){
     const d = new Date(+secs * 1000);
     return pad2(d.getDate()) + '.' + pad2(d.getMonth()+1) + '.' + String(d.getFullYear()).slice(-2);
 }
-// One archived tournament as a line: when it finished, what it seated, how much of
-// it was played, and who stood on the podium. The page and the monitor both show the
-// archive, so they show it the same way -- and podium ids carry their names, so an
-// id is only ever the fallback.
 // ---- what the event knows about itself -------------------------------------
 // ALL OF IT IS DERIVED from the `state` answer already in hand -- the archive rows
 // and the member count -- so the statistics screen costs no request of its own
@@ -891,6 +860,9 @@ function eventStatsScroll(d){
     if(_evStatsTop !== was) _uiDirty = true;
     return _evStatsTop !== was;
 }
+// One archived tournament as a line: when it finished, what it seated, how much of
+// it was played, and who stood on the podium. The page and the monitor both show it,
+// and podium ids carry their names, so an id is only ever the fallback.
 function eventArchiveLine(a){
     if(!a) return '';
     const pod = (a.podium || []).slice(0, 3)
@@ -991,7 +963,7 @@ function eventMonitorOffered(e){
     return !!e && e.monitor_allowed !== false;
 }
 async function eventMonitorRead(){
-    if(!_evEid || !_evOk()) return false;
+    if(!_evEid || !_netOk()) return false;
     // A read asked for during a read is not dropped: two transitions can land in one
     // drain (a result and the round that follows it), and the second is the one that
     // names the new picture.
@@ -1035,7 +1007,6 @@ async function eventMonitorRead(){
 // tournament spectator does -- and when the cursor moves, follow it to the next
 // pair. Every line of this hands over to net-spec.js.
 function _evMonFollow(){
-    
     const t = _evMon && _evMon.tourney, roles = t && t.roles;
     const nid = roles ? String(roles.nid || '') : '';
     if(!nid){
@@ -1123,9 +1094,8 @@ function _evMonTick(){
     _evMonPass();
     // TWO CADENCES ON ONE TIMER. The lease is the expensive call -- it claims or
     // renews the slot AND builds the whole tournament projection -- and wants its
-    // 30 s. A feed that was refused or has died wants asking again in four, which is
-    // what EV_MON_WATCH_MS has always said and could never do: the only caller of
-    // _evMonFollow was the 30 s read, so the 4 s floor was unreachable.
+    // 30 s. A feed that was refused or has died wants asking again in four
+    // (EV_MON_WATCH_MS).
     const now = _msgNow();
     // Elapsed only, never a not-yet-set test: entering the screen stamps this AND
     // does the first read, so a clock whose zero is a real reading cannot be read
@@ -1171,19 +1141,13 @@ function eventExitPhase(){
 // event, a decline or a removal (the friend logic: what did not happen is not
 // announced), and a scheduled event's own moments push nothing at all, because
 // they are derived.
-//
-// _evPending is the ONE thing kept between screens, and it is a nudge rather
-// than a record: somebody is waiting at a closed door of an event we run. It is
-// re-derived from the roster the moment that screen is opened.
-let _evPending = {};
 function _evOnSignal(d){
     if(!d || typeof d !== 'object') return;
     const eid = String(d.eid || ''), what = String(d.event || '');
     if(!eid) return;
     if(what === 'request'){
-        // To the organizer: a closed event has somebody at the door. A badge on the
-        // entry, and a line when the page it concerns is the one on screen.
-        _evPending[eid] = true;
+        // To the organizer: a closed event has somebody at the door. A line when the
+        // page it concerns is the one on screen.
         if(_evEid === eid && phase === 'eventPage') _evMsg('SOMEBODY IS WAITING TO JOIN');
         _uiDirty = true;
         return;
@@ -1191,8 +1155,9 @@ function _evOnSignal(d){
     if(what === 'accepted'){
         // The wait is over. state now carries the achievement, so read it and let
         // the ordinary unlock moment play.
+        // With another event on screen it waits: every read of this one carries it again.
         if(_evEid === eid) eventRead();
-        else { _evEid = eid; eventRead(); }
+        else if(!eventScreen() && _evMonT == null){ _evEid = eid; eventRead(); }
         return;
     }
     if(what === 'monitor'){
@@ -1218,22 +1183,6 @@ function _evOnSignal(d){
     }
 }
 
-// A TOURNAMENT THAT OPENED WHILE THE PAGE WAS UP. The contract has a signal for
-// exactly this -- {event:'tourney'} to every member -- and _evOnSignal takes it.
-// The live server does not send that payload today (only the 'state' one), so a
-// member standing on the page never heard, and the row stayed dark until they left
-// the screen and came back.
-//
-// The ANNOUNCE is the second way the same news arrives, and it needs no server
-// change: an event's open lobbies are served to its MEMBERS regardless of network,
-// so a row carrying our eid IS the tournament. Noticing is not adopting -- the page
-// re-reads `state`, which is the one place the tournament it shows comes from.
-// THE MONITOR IS ON THE SAME NEWS. Its own call is a 30 s tick because that is its
-// LEASE, and the lease is the expensive half: one `monitor` builds the whole
-// tournament projection. The announce is a FLAG on a poll the screen is already
-// holding, so hearing it there costs nothing and takes the wait from the lease tick
-// down to the announce tick. What it does with the news is unchanged -- it re-reads
-// its own call, which is the one place its screen comes from.
 // WHICH READ ANSWERS THE NEWS is decided by the screen on show, and there are two
 // of them: a page is made of `state` and a monitor is made of its own call. A
 // monitor handed a `state` read freshens a page nobody is looking at and leaves the
@@ -1241,28 +1190,6 @@ function _evOnSignal(d){
 // it is one line in two places if it is not written down once.
 function eventNewsRead(){
     return (phase === 'eventMonitor' || _evMonT != null) ? eventMonitorRead() : eventRead();
-}
-function eventTourneySeen(list){
-    if(!_evEid) return false;
-    const mon = phase === 'eventMonitor';
-    if(!mon && (!_ev || !eventScreen())) return false;
-    const t = mon ? (_evMon && _evMon.tourney) : (_ev && _ev.tourney);
-    const held = String((t && t.tid) || '');
-    for(const l of (list || [])){
-        if(String((l && l.eid) || '') !== _evEid) continue;
-        if(String(l.tid || '') === held) return false;   // the one we are already showing
-        eventNewsRead();
-        return true;
-    }
-    return false;
-}
-// ...which means the announce has to be ASKED for while the screen is up. It rides
-// the poll those screens already send for `ev`, so it costs no request of its own.
-// A RESERVED monitor row may well be served no announce at all -- the contract
-// promises an event's lobbies to its MEMBERS -- and asking is still right: the flag
-// is free, and a TV signed in as an ordinary member is the common case.
-function eventTlWant(){
-    return !!_evEid && (phase === 'eventPage' || phase === 'eventStats' || phase === 'eventMonitor');
 }
 
 // ---- keeping a TV awake ----------------------------------------------------

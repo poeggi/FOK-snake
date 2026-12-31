@@ -325,7 +325,7 @@ const DRIVER = `
     // already says what it is in its right-hand column, so a heading would say it
     // twice and cost a row of screen each time.
     {
-        // _evNow() reads the synced clock; without one eventState takes the server's
+        // netPts() is the synced clock; without one eventState takes the server's
         // word, which is what the state field carries here.
         const E = (eid, name, st, x) => Object.assign({ eid:eid, name:name, state:st,
                                                         you:{state:'member'} }, x||{});
@@ -513,12 +513,12 @@ const DRIVER = `
     if(reads !== 2) throw 'a tourney signal refreshes the open page';
     _evOnSignal({ event:'state', eid:'OTHR', state:'ended' });
     if(reads !== 2) throw 'a signal for another event must not refresh this page';
-    _evPending = {};
     _evOnSignal({ event:'request', eid:'K7QM', from:'c0ffee42' });
-    if(!_evPending['K7QM']) throw 'a request must badge the event it names';
     if(reads !== 2) throw 'a request is a nudge, not a re-read';
     _evOnSignal({ event:'accepted', eid:'K7QM' });
     if(reads !== 3) throw 'an approval must read state -- that is where the achievement is';
+    _evOnSignal({ event:'accepted', eid:'OTHR' });
+    if(reads !== 3 || _evEid !== 'K7QM') throw 'an approval for another event must leave the page on show alone: '+_evEid;
     _evOnSignal(null); _evOnSignal({ event:'state' });
     if(reads !== 3) throw 'a payload with no eid is not a signal';
     // ...AND THE SCREEN ON SHOW DECIDES WHICH READ ANSWERS IT. A monitor's picture
@@ -544,7 +544,7 @@ const DRIVER = `
         if(reads !== 4 || mreads !== 2) throw 'the page must answer with the page read: '+reads+'/'+mreads;
         eventMonitorRead = _mread0;
     }
-    eventRead = _read0; _evPending = {}; _ev = null; _evEid = ''; phase = 'menu';
+    eventRead = _read0; _ev = null; _evEid = ''; phase = 'menu';
     log('event signal ok: four payloads, each an ask, never an adopt, and the screen on show picks the read');
 
     // ---- asked for on the screens that show it, and nowhere else -----------
@@ -597,11 +597,8 @@ const DRIVER = `
         _netRead=_oGet; _netPost=_oPost; globalThis.fetch=_oFetch;
         _netPace=_oPace; _netPollHoldEnd=_oHold; _netPollBusy=false; _netHelloBusy=false; phase='menu';
     }
-    // ...AND THE ANNOUNCE RIDES THE PAGE. The contract's {event:'tourney'} signal is
-    // what should say a lobby opened, and the live server does not send that payload,
-    // so a page already on screen never heard. An event's open lobbies reach its
-    // members through the ordinary announce, which is why the page asks for it -- on
-    // the poll it is already sending for 'ev', so it costs no request of its own.
+    // The announce is the tournament lobby's: an event page hears of a new tournament by the
+    // {event:'tourney'} signal, so it does not cut its hold short to ask.
     {
         const _oGet=_netRead, _oFetch=globalThis.fetch, _oPace=_netPace, _oHold=_netPollHoldEnd;
         globalThis.fetch=()=>({});
@@ -610,12 +607,9 @@ const DRIVER = `
         _netPace={hold:true}; _netFrSince=0; _netFlWant=false; _netPollHoldEnd=0;
         const poll=(ph)=>{ _u=null; _netPollBusy=false; _netTlAt=0; _netEvAt=Date.now(); phase=ph; _netPollOnce(); return _u||''; };
         _evEid='K7QM';
-        if(!/[?&]tl=1(&|$)/.test(poll('eventPage'))) throw 'the event page must ask for the announce';
-        if(!/[?&]tl=1(&|$)/.test(poll('tourneyLobby'))) throw 'the tournament lobby still asks for it';
-        if(!/[?&]tl=1(&|$)/.test(poll('eventMonitor'))) throw 'the monitor must hear the announce too';
-        if(/[?&]tl=/.test(poll('eventMembers'))) throw 'a screen that cannot show a tournament asks for none';
+        if(!/[?&]tl=1(&|$)/.test(poll('tourneyLobby'))) throw 'the tournament lobby asks for it';
+        for(const ph of ['eventPage','eventMonitor','eventMembers']) if(/[?&]tl=/.test(poll(ph))) throw ph+' must not ask for the announce';
         _evEid='';
-        if(/[?&]tl=/.test(poll('eventPage'))) throw 'with no event open there is nothing to watch for';
         _netRead=_oGet; globalThis.fetch=_oFetch; _netPace=_oPace; _netPollHoldEnd=_oHold;
         _netPollBusy=false; phase='menu';
     }
@@ -845,63 +839,7 @@ const DRIVER = `
     }
     log('statistics ok: wins and podiums derived from the podiums, columns clear, and the scroll stops where the draw does');
 
-    // ---- A TOURNAMENT THAT OPENS WHILE THE PAGE IS UP ---------------------
-    // The contract signals it -- {event:'tourney'} to every member -- and the live
-    // server does not send that payload, so the row stayed dark until the player left
-    // the screen and came back. The ANNOUNCE carries the same news and needs no
-    // server change: an event's open lobbies are served to its members regardless of
-    // network. Noticing is not adopting: the page re-reads state, which is the one
-    // place the tournament it shows comes from.
-    {
-        const _oRead = eventRead;
-        let reads = 0;
-        eventRead = async () => { reads++; return true; };
-        _evEid = 'K7QM'; phase = 'eventPage';
-        _ev = { eid:'K7QM', name:'n', state:'active', members:2, you:{state:'member'} };
-        // Somebody else's lobby is somebody else's business.
-        if(eventTourneySeen([{ tid:'x1', code:'AAA', eid:'ZZZZ' }])) throw 'a lobby from another event is not our news';
-        if(eventTourneySeen([{ tid:'x1', code:'AAA' }])) throw 'an ordinary lobby carries no eid and is not our news';
-        if(reads) throw 'and neither of those may cost a read';
-        // Ours, and we are not showing it: read.
-        if(!eventTourneySeen([{ tid:'x1', code:'AAA', eid:'K7QM' }])) throw 'an event lobby we do not show is news';
-        if(reads !== 1) throw 'and it is answered by ONE re-read, got '+reads;
-        // The one we already show is not news, however often it is announced.
-        _ev.tourney = { tid:'x1', code:'AAA', state:'open' };
-        if(eventTourneySeen([{ tid:'x1', code:'AAA', eid:'K7QM' }])) throw 'the tournament already on the page is not news';
-        if(reads !== 1) throw 'and it must not re-read on every announce, got '+reads;
-        // A DIFFERENT one is: the first ended and the organizer opened another.
-        if(!eventTourneySeen([{ tid:'x2', code:'BBB', eid:'K7QM' }])) throw 'a second tournament is news again';
-        if(reads !== 2) throw 'and that one reads once too, got '+reads;
-        // Nowhere near the screen: nothing to refresh and nothing to spend.
-        phase = 'menu'; reads = 0;
-        if(eventTourneySeen([{ tid:'x3', code:'CCC', eid:'K7QM' }])) throw 'a page nobody is looking at reads nothing';
-        if(reads) throw 'and it costs nothing either';
-        // ...and the announce has to be ASKED for, which is what makes the rest of
-        // this reachable at all.
-        phase = 'eventPage';
-        if(!eventTlWant()) throw 'the page must ask for the announce';
-        // THE MONITOR IS ON THE SAME NEWS, and for the same money: its own call is a
-        // 30 s tick because that is its LEASE, and one of those builds the whole
-        // tournament projection. The announce is a flag on a poll the screen already
-        // holds, so it takes the wait from the lease tick to the announce tick and
-        // costs nothing -- and what the monitor DOES with it is still its own call.
-        const _oMonRead = eventMonitorRead;
-        let monReads = 0;
-        eventMonitorRead = async () => { monReads++; return true; };
-        phase = 'eventMonitor';
-        if(!eventTlWant()) throw 'the monitor must hear the announce too, or a new tournament waits out its lease';
-        _evMon = { eid:'K7QM', tourney:null };
-        if(!eventTourneySeen([{ tid:'m1', code:'AAA', eid:'K7QM' }])) throw 'a tournament the TV is not showing is news to it';
-        if(monReads !== 1 || reads !== 0) throw 'and the monitor answers with ITS call, not the page read: '+monReads+'/'+reads;
-        _evMon.tourney = { tid:'m1' };
-        if(eventTourneySeen([{ tid:'m1', code:'AAA', eid:'K7QM' }])) throw 'the one already on the TV is not news';
-        if(monReads !== 1) throw 'and it must not re-read on every announce, got '+monReads;
-        eventMonitorRead = _oMonRead; _evMon = null;
-        eventRead = _oRead; _ev = null; _evEid = ''; phase = 'eventPage';
-    }
-    log('new tournament ok: the announce is the second way it arrives, one read per tournament rather than per announce');
-
-
+    phase = 'eventPage';
 
     R.ok = true;
   } catch(e) { R.err = String(e && e.stack || e); }
@@ -915,12 +853,12 @@ const DRIVER = `
     try {
       const mem = (x) => Object.assign({ eid:'K7QM', name:'n', state:'active',
                                          you:{ state:'member', organizer:false } }, x||{});
-      // _evOk() is the same gate every other online path uses, and the harness is
+      // _netOk() is the same gate every other online path uses, and the harness is
       // a dead browser: with no fetch at all every verb below would no-op and each
       // assertion would pass by never running. Make it online first.
       const _oFetch=globalThis.fetch, _oOff=cfg.offline;
       globalThis.fetch=()=>({}); cfg.offline=false;
-      if(!_evOk()) throw 'the suite must be online or every verb check is vacuous';
+      if(!_netOk()) throw 'the suite must be online or every verb check is vacuous';
       const _oPost=_evPost, _oRead=eventRead;
       let sent=null, reads=0;
       _evPost=async(a,x)=>{ sent={a,x}; return { json:{ok:true}, status:200, body:{ok:true} }; };
@@ -1129,13 +1067,18 @@ const DRIVER = `
       const E0 = 1784182400000;   // an even slot number (178418240)
       const turn = (ms) => eventPassTurn({ at:E0 + ms });
       if(!turn(0) || turn(10000) || !turn(20000) || turn(30000)) throw 'even slots shown, odd slots the room';
-      // A MISSING step/valid falls back rather than dividing by nothing, and an
-      // absurd one is bounded -- neither is a second opinion on the server's
-      // numbers, both stop a wrong one turning this screen into a request loop.
-      _evPass={ slots:_evPass.slots };
-      if(_evPassStep() !== EV_STEP_MS_DEF || _evPassValid() !== EV_VALID_MS_DEF) throw 'absent step/valid must fall back';
+      // An absurd number is bounded: that is no second opinion on the server's, it stops
+      // a wrong one turning this screen into a request loop.
       _evPass={ step:0, valid:0, slots:[] };
       if(_evPassStep() < EV_STEP_MS_MIN) throw 'a zero step must be bounded';
+      // A page that moved on while its read was out keeps the event it moved to.
+      { const held=_evPost; let release=null;
+        _evPost=()=>new Promise(res=>{ release=res; });
+        _evEid='AAAA'; const rd=_oRead(); _evEid='BBBB';
+        release({ json:{ ok:true, eid:'AAAA', you:{state:'member'} }, status:200, body:{} });
+        await rd;
+        if(_evEid !== 'BBBB') throw 'a late answer for one event pulled the page off another: '+_evEid;
+        _evPost=held; _evEid='K7QM'; _ev=null; }
       // ...and the re-ask happens BEFORE the last slot lapses, never after: a
       // screen that waited for the gap would show nothing across it.
       _evPass={ step:10, valid:20, slots:[0,1,2,3,4,5].map(i=>({ at:T0+i*10000, code:'S'+i })) };

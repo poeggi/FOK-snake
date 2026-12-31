@@ -29,6 +29,7 @@ runTest('SMOKE-SAVE', `
     if(!!cfg.x10===_x0) throw 'X10 toggle did not flip cfg.x10';
     _x10item.act();
     if(!!cfg.x10!==_x0) throw 'X10 toggle did not flip back';
+    for(const k of ['showFps','noRemoteCosmetics']) if(!(k in defaultCfg())) throw 'RESET SETTINGS skips cfg.'+k+' (not in defaultCfg)';
     if(!('x10' in defaultCfg())) throw 'cfg.x10 missing from defaultCfg (not persisted)';
     log('x10 debug switch ok');
 

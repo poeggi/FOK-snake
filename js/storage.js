@@ -2,8 +2,7 @@
 // storage.js -- ALL persistent save data + meta progress: high scores, FOKoins,
 // config (defaults/sanitize/load/save), achievements, announcement flag, reset,
 // and the backup/restore file with its integrity checksum. Everything that
-// touches localStorage or the save file lives here (and, later, the global
-// high-score submit/fetch). Loaded after sim.js, before game.js -- call-time
+// touches localStorage or the save file lives here. Loaded after sim.js, before game.js -- call-time
 // references into game state (cfg, _wsend, achPopups, ...) resolve at runtime.
 // ============================================================================
 // ================================================================
@@ -82,9 +81,9 @@ function _prefersReducedMotion() {
     catch(e) { return false; }
 }
 function defaultCfg() {
-    return { music:true, diff:1, musicStyle:0, snakeColor:0, shopItems:{}, wornItems:null,
-             handed:0, volume:1, sfxVol:0.5, turbo:true, touchSelect:false, touchSens:1, keepAwake:true, offline:false, fps30:false, disableGlow:false, deferDraw:true, singleThreaded:false, gfxMode:1, smoothMotion:0, reduceMotion:_prefersReducedMotion(),
-             autoCloud:false, boxPity:0, shopOpens:0, debug:0, x10:false, turnMode:0, privateDuels:false, cfgVer:5,
+    return { music:true, diff:1, musicStyle:0, snakeColor:0, shopItems:{}, wornItems:{},
+             handed:0, volume:1, sfxVol:0.5, turbo:true, touchSelect:false, touchSens:1, keepAwake:true, offline:false, fps30:false, showFps:true, noRemoteCosmetics:false, disableGlow:false, deferDraw:true, singleThreaded:false, gfxMode:1, smoothMotion:0, reduceMotion:_prefersReducedMotion(),
+             autoCloud:false, boxPity:0, shopOpens:0, debug:0, x10:false, turnMode:0, privateDuels:false,
              itemReg:{}, mintQ:[], claimQ:[], itemsSeeded:0 };
 }
 // Clamp/coerce every field so a corrupt, partial, or foreign save can never put
@@ -106,6 +105,7 @@ function _sanitizeCfg() {
     cfg.offline     = !!cfg.offline;
     cfg.fps30       = !!cfg.fps30;
     cfg.showFps     = cfg.showFps !== false;   // FPS button shows the live number; off shows just 'FPS'
+    cfg.noRemoteCosmetics = !!cfg.noRemoteCosmetics;
     cfg.disableGlow = !!cfg.disableGlow;
     cfg.deferDraw   = !!cfg.deferDraw;
     cfg.singleThreaded  = !!cfg.singleThreaded;
@@ -120,7 +120,7 @@ function _sanitizeCfg() {
     cfg.shopOpens   = (Number.isInteger(cfg.shopOpens) && cfg.shopOpens>=0) ? cfg.shopOpens : 0;
     cfg.debug       = (Number.isInteger(cfg.debug) && cfg.debug>=0 && cfg.debug<=3) ? cfg.debug : 0;
     if(!cfg.shopItems || typeof cfg.shopItems!=='object' || Array.isArray(cfg.shopItems)) cfg.shopItems = {};
-    if(cfg.wornItems!==null && (typeof cfg.wornItems!=='object' || Array.isArray(cfg.wornItems))) cfg.wornItems = null;
+    if(!cfg.wornItems || typeof cfg.wornItems!=='object' || Array.isArray(cfg.wornItems)) cfg.wornItems = {};
     // The item registry and its two offline backlogs (see items.js). Only the
     // container shape is enforced here; a malformed ENTRY is dropped where it is
     // read (a uid must match the 32-hex pattern) or refused by the server.
@@ -137,15 +137,7 @@ function loadCfg() {
     let s = {};
     try { const raw = localStorage.getItem(CFG_KEY); if(raw) s = JSON.parse(raw); } catch(e) {}
     if(!s || typeof s!=='object' || Array.isArray(s)) s = {};
-    if(!s.cfgVer || s.cfgVer < 2) delete s.touchSelect;   // v2 migration
-    // v5: the P2P ONLY toggle became the three-way TURN RELAY row; ON reads as DISABLED.
-    if(!s.cfgVer || s.cfgVer < 5){ if(s.noTurn) s.turnMode = 2; delete s.noTurn; }
     Object.assign(cfg, defaultCfg(), s);
-    // The migrations above key off the STORED version; the live cfg must always carry the
-    // current one. Otherwise a stale stored cfgVer overrides the default here and every
-    // saveCfg re-persists it, so each one-shot migration re-fires on every load (a set
-    // setting silently reverts). Bump this in lockstep whenever a new migration is added.
-    cfg.cfgVer = 5;
     _sanitizeCfg();
 }
 
@@ -201,19 +193,17 @@ function resetStats() {
     // Owned items are no longer local truth: the server holds the instances, so a
     // wipe clears the local view and the next reconcile hands back whatever it
     // still says is ours. The unregistered backlog IS local, so it goes for good.
-    cfg.shopItems = {}; cfg.wornItems = null; cfg.mintQ = []; saveCfg();   // NOTE: cfg.debug (+ other settings) intentionally preserved
+    cfg.shopItems = {}; cfg.wornItems = {}; cfg.mintQ = []; saveCfg();   // NOTE: cfg.debug (+ other settings) intentionally preserved
 }
 // Reset SETTINGS (preferences) to defaults, keeping stats, owned shop items, the id and
 // friends. Distinct from RESET STATS (scores/coins) and RESET ID (identity).
 function resetSettings() {
-    const d = defaultCfg(), keep = { shopItems:1, wornItems:1, boxPity:1, shopOpens:1, debug:1, x10:1, cfgVer:1,
+    const d = defaultCfg(), keep = { shopItems:1, wornItems:1, boxPity:1, shopOpens:1, debug:1, x10:1,
                                      itemReg:1, mintQ:1, claimQ:1, itemsSeeded:1 };
     for(const k in d) if(!keep[k]) cfg[k] = d[k];
     saveCfg();
-    // Re-apply the reset preferences to the LIVE app -- writing cfg alone leaves everything with
-    // a live side-effect on its PRE-reset state. The reported bug: audio resets to ON in cfg, but
-    // the engine stays muted and the speaker button keeps its 'muted' look. Same re-apply the
-    // restore path (_applyRestoredConfig) does.
+    // Re-apply the reset preferences to the LIVE app: writing cfg alone leaves the audio engine
+    // and the speaker button as they were. The restore path (_applyRestoredConfig) does the same.
     applyHandedness();
     Snd.musicSetVolume(cfg.volume==null?1:cfg.volume); Snd.sfxSetVolume(cfg.sfxVol==null?0.5:cfg.sfxVol);
     if(cfg.music){ Snd.audioResume(); Snd.musicUnmute('mute'); } else Snd.musicMute('mute');
@@ -233,7 +223,7 @@ function resetSettings() {
 const PID_KEY = 'fok-snake-pid';
 // Mirror the ID into a long-lived first-party cookie as well as localStorage. Firefox clears
 // cookies under a DIFFERENT toggle than site data / localStorage (and by last-access, not
-// wholesale), so the ID -- our identity anchor for a future cloud restore -- can outlive a
+// wholesale), so the ID -- our identity anchor -- can outlive a
 // "clear site data" that wiped the save. ONLY the 8-hex id lives here, never scores or config
 // (a cookie rides every request: keep it tiny). Max-Age ~400d is the browser-honoured ceiling.
 const PID_COOKIE = 'fok_pid';
@@ -244,6 +234,13 @@ function _pidCookieGet(){
 function _pidCookieSet(id){
     try { document.cookie = PID_COOKIE + '=' + id + '; Max-Age=34560000; Path=/; SameSite=Lax; Secure'; } catch(e){}
 }
+function _mintId(){
+    let b;
+    try { b = crypto.getRandomValues(new Uint8Array(4)); }
+    catch(e) { b = Array.from({length:4}, () => Math.floor(Math.random()*256)); }
+    let id = ''; for(let i = 0; i < 4; i++) id += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+    return id;
+}
 // Cookie is the long-lived MASTER reference; localStorage is the backup that can rebuild the
 // cookie if it is absent. Read cookie first, fall back to localStorage, mint only if neither
 // has it -- then keep both in sync (and refresh the cookie's rolling expiry).
@@ -253,26 +250,21 @@ function getPlayerId() {
         try { id = localStorage.getItem(PID_KEY); } catch(e) {}
     }
     if(!/^[0-9a-f]{8}$/.test(id || '')) {                      // neither store has it: mint a fresh identity
-        let b;
-        try { b = crypto.getRandomValues(new Uint8Array(4)); }
-        catch(e) { b = Array.from({length:4}, () => Math.floor(Math.random()*256)); }
-        id = ''; for(let i = 0; i < 4; i++) id += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+        id = _mintId();
     }
     try { if(localStorage.getItem(PID_KEY) !== id) localStorage.setItem(PID_KEY, id); } catch(e) {}   // keep the backup current
     _pidCookieSet(id);                                          // (re)assert the master + refresh its rolling expiry
     return id;
 }
-// Mint a NEW identity (new cookie + localStorage) while keeping every OTHER save value. This
-// is the ID-only reset -- distinct from a full settings/data reset, which is a separate action.
-// The token goes with the id it proved: the new id's first hello binds it and mints a new one.
+// Mint a NEW identity (new cookie + localStorage). Scores, coins, achievements, settings and
+// the friends list stay; the friends are asked again under the new id. What the old id owns on
+// the server goes with it: the token, the friendship markers and the items.
 function resetPlayerId() {
-    let b;
-    try { b = crypto.getRandomValues(new Uint8Array(4)); }
-    catch(e) { b = Array.from({length:4}, () => Math.floor(Math.random()*256)); }
-    let id = ''; for(let i = 0; i < 4; i++) id += (b[i] < 16 ? '0' : '') + b[i].toString(16);
+    const id = _mintId();
     try { localStorage.setItem(PID_KEY, id); } catch(e) {}
     _pidCookieSet(id);
     clearCloudToken();
+    netFriendMarkersReset(); itemsForget();
     netIdentityChanged();
     return id;
 }
@@ -325,13 +317,13 @@ function tourneyUrl(code) { return GAME_URL + '#tourney=' + String(code || '').t
 // That is why an eid is 4 characters and a pass is 6. Nothing else fits, which is also
 // why a pass names no issuer -- the server cannot learn who passed an event on because
 // there is nowhere to put it. The printed KEY QR is rendered by the server and has no
-// such limit, so this same shape carries a 16-character code too.
+// such limit, so this same shape carries a printed key too.
 function eventUrl(eid, code) {
     return GAME_URL + '#event=' + String(eid || '').toUpperCase() + '.' + String(code || '').toUpperCase();
 }
 // ---- Friends: IDs collected from invite links (boot hash parse), the ADD FRIEND
-// entry and the QR scan (1vs1 menu). A capped list of public player IDs -- the
-// future matchmaking server reads it; until then it is display-only.
+// entry and the QR scan (1vs1 menu). A capped list of public player IDs;
+// the server holds the friendships themselves.
 const FRIENDS_KEY = 'fok-snake-friends';
 function getFriends() {
     try {
@@ -378,11 +370,11 @@ function _downloadJSON(filename, obj){
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }
 // Apply a restored config snapshot (from a file OR the cloud) to local storage + the cookie.
-// Rejects a snapshot whose checksum does not match (older, checksumless backups still accepted).
+// Rejects a snapshot whose checksum is missing or does not match.
 // Restores the id into the cookie (master) and the identity token with it. Returns true on success.
 function _applyRestoredConfig(d){
     if(!d || typeof d!=='object') return false;
-    if(d.crc && d.crc!==_sumOf(d)) return false;
+    if(d.crc!==_sumOf(d)) return false;
     const idMoves = /^[0-9a-f]{8}$/.test(d.pid||'') && d.pid!==getPlayerId();   // judged before the restore moves it
     _lsFlush();   // a pending pre-restore write must not land on top of the restored keys
     const set=(k,key)=>{ if(key in d){ const v=d[key]; if(v==null) localStorage.removeItem(k); else localStorage.setItem(k,v); } };
@@ -400,7 +392,6 @@ function _applyRestoredConfig(d){
     if(d.tok) setCloudToken(d.tok);
     else if(idMoves) clearCloudToken();
     _cachedFOKoins=getFOKoins(); loadAch(); loadCfg();
-    if(cfg.wornItems===null){ cfg.wornItems=Object.assign({}, cfg.shopItems||{}); }
     netIdentityChanged();   // the wire carries the restored identity from here: unlatched, and told to the server
     // A restored backup carries a SNAPSHOT of the item registry, which is exactly
     // what must not be trusted: re-reconcile against the server now rather than
@@ -442,8 +433,9 @@ async function cloudBackup(silent) {
     return ok;
 }
 // DELETE MY DATA: the server forgets the id -- row, name, friendships, scores,
-// backup, items, event memberships, the binding -- and this device starts over on a new id,
-// exactly as RESET ID does. Needs the wire and the token that proves the id: a dead wire or
+// backup, items, event memberships, the binding -- and this device starts over on a new id
+// as RESET ID does, without the friends list: asking them again under the new id would undo
+// what was asked for. Needs the wire and the token that proves the id: a dead wire or
 // a refusal leaves everything standing.
 async function deleteAccount() {
     if(!_netOk()){ _dataMsg='OFFLINE'; _dataMsgAt=_msgNow(); return false; }
@@ -451,7 +443,7 @@ async function deleteAccount() {
     _dataMsg='DELETING...'; _dataMsgAt=_msgNow();
     const r=await _netPostRes('/api/account.php', { id:getPlayerId(), action:'delete' }, NET_BG_SOLO);
     const ok=(r.status===200 && !!r.json);
-    if(ok){ resetPlayerId(); _dataMsg='DATA DELETED - NEW ID '+fmtPlayerId(); }
+    if(ok){ try{ localStorage.removeItem(FRIENDS_KEY); }catch(e){} resetPlayerId(); _dataMsg='DATA DELETED - NEW ID '+fmtPlayerId(); }
     else _dataMsg = _netTokNo('/api/account.php', r.status, r.body) ? 'ID BOUND TO ANOTHER DEVICE' : 'DELETE FAILED';
     _dataMsgAt=_msgNow();
     return ok;

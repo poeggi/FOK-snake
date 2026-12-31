@@ -37,7 +37,7 @@ function mkServer(opts){
     const T = { tid:'7f3c9a21b4d85e60c1f2a3b4c5d6e7f8', code:'K7MZ4Q', host:'', stakes:false,
                 max:8, state:'open', players:[], round:0, cursor:null,   // tournament_max_players
                 nodes:{}, order:[], standings:[], advancers:[], podium:null,
-                brk:null, brkNext:'', seen:[], feeds:{}, cut:O.cut | 0, quiet:!!O.quietPodium };
+                brk:null, brkNext:'', seen:[], feeds:{}, cut:O.cut | 0 };
     const out = {};                 // player id -> queued signals, drained by hello
     const muted = {};               // ids whose signal stream is dead: state() is all they have
     const names = {};               // the server's own player table
@@ -370,10 +370,8 @@ function mkServer(opts){
                     // missed sheet.
                     r['break'] = board();
                     if(T.cursor) r.roles = sheet(T.cursor, id);
-                    // docs/API.md puts the podium in the read-back. A server build that only
-                    // announces it in the one-shot 'over' event does not, and a client that
-                    // missed that event must still not call a won tournament a void one.
-                    if(T.podium && !T.quiet) r.podium = T.podium;
+                    // No podium here (docs/API.md): only the one-shot 'over' event names it, and a
+                    // client that missed that event works it out from the bracket.
                     return note(ok(r));
                 }
                 case 'result':
